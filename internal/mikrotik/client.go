@@ -1,0 +1,170 @@
+package mikrotik
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/airing-labs/gnet-engine/internal/circuit"
+)
+
+// ErrCircuitOpen is returned immediately when a router's circuit breaker is open.
+var ErrCircuitOpen = errors.New("mikrotik circuit breaker open")
+
+// RouterTarget identifies a MikroTik router endpoint and credentials.
+type RouterTarget struct {
+	ID       string
+	Host     string
+	APIPort  int
+	Username string
+	Password string
+}
+
+// Provisioner defines atomic PPPoE isolation/unisolation operations.
+type Provisioner interface {
+	Isolate(ctx context.Context, target RouterTarget, pppoeUser, isolirProfile string) error
+	Unisolate(ctx context.Context, target RouterTarget, pppoeUser, normalProfile string) error
+}
+
+// CircuitBreaker aliases the shared per-target circuit breaker.
+type CircuitBreaker = circuit.Breaker
+
+// NewCircuitBreaker constructs a per-router circuit breaker.
+func NewCircuitBreaker(threshold int, cooldown time.Duration) *CircuitBreaker {
+	return circuit.NewBreaker(threshold, cooldown)
+}
+
+// Client calls MikroTik RouterOS v7 REST API with strict timeouts and per-router circuit breaking.
+type Client struct {
+	Scheme     string
+	HTTPClient *http.Client
+	Breaker    *CircuitBreaker
+}
+
+// NewClient builds a MikroTik REST client with a 5-second timeout and circuit breaker.
+func NewClient(scheme string) *Client {
+	if scheme == "" {
+		scheme = "https"
+	}
+	return &Client{
+		Scheme: scheme,
+		HTTPClient: &http.Client{
+			Timeout: 5 * time.Second,
+		},
+		Breaker: NewCircuitBreaker(3, 30*time.Second),
+	}
+}
+
+// Isolate moves a customer's PPPoE secret to isolirProfile and kicks any active session.
+func (c *Client) Isolate(ctx context.Context, target RouterTarget, pppoeUser, isolirProfile string) error {
+	if isolirProfile == "" {
+		isolirProfile = "ISOLIR"
+	}
+	return c.applyProfileAndKick(ctx, target, pppoeUser, isolirProfile, false)
+}
+
+// Unisolate restores normalProfile, ensures secret is enabled, and kicks any active isolir session.
+func (c *Client) Unisolate(ctx context.Context, target RouterTarget, pppoeUser, normalProfile string) error {
+	return c.applyProfileAndKick(ctx, target, pppoeUser, normalProfile, true)
+}
+
+func (c *Client) applyProfileAndKick(ctx context.Context, target RouterTarget, pppoeUser, profile string, ensureEnabled bool) error {
+	if !c.Breaker.Allow(target.ID) {
+		return fmt.Errorf("%w: router %s", ErrCircuitOpen, target.ID)
+	}
+
+	err := c.execute(ctx, target, pppoeUser, profile, ensureEnabled)
+	if err != nil {
+		c.Breaker.RecordFailure(target.ID)
+		return err
+	}
+	c.Breaker.RecordSuccess(target.ID)
+	return nil
+}
+
+type rosRecord struct {
+	ID string `json:".id"`
+}
+
+func (c *Client) execute(ctx context.Context, target RouterTarget, pppoeUser, profile string, ensureEnabled bool) error {
+	base := fmt.Sprintf("%s://%s:%d/rest", c.Scheme, target.Host, target.APIPort)
+	if target.APIPort <= 0 {
+		base = fmt.Sprintf("%s://%s/rest", c.Scheme, target.Host)
+	}
+
+	var secrets []rosRecord
+	secretQuery := fmt.Sprintf("%s/ppp/secret?name=%s", base, url.QueryEscape(pppoeUser))
+	if err := c.doJSON(ctx, http.MethodGet, secretQuery, target, nil, &secrets); err != nil {
+		return err
+	}
+	if len(secrets) == 0 || secrets[0].ID == "" {
+		return fmt.Errorf("pppoe secret not found for %s", pppoeUser)
+	}
+
+	patchBody := map[string]string{"profile": profile}
+	if ensureEnabled {
+		patchBody["disabled"] = "false"
+	}
+	patchURL := fmt.Sprintf("%s/ppp/secret/%s", base, url.PathEscape(secrets[0].ID))
+	if err := c.doJSON(ctx, http.MethodPatch, patchURL, target, patchBody, nil); err != nil {
+		return err
+	}
+
+	var actives []rosRecord
+	activeQuery := fmt.Sprintf("%s/ppp/active?name=%s", base, url.QueryEscape(pppoeUser))
+	if err := c.doJSON(ctx, http.MethodGet, activeQuery, target, nil, &actives); err != nil {
+		return err
+	}
+	for _, act := range actives {
+		if act.ID == "" {
+			continue
+		}
+		delURL := fmt.Sprintf("%s/ppp/active/%s", base, url.PathEscape(act.ID))
+		if err := c.doJSON(ctx, http.MethodDelete, delURL, target, nil, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *Client) doJSON(ctx context.Context, method, rawURL string, target RouterTarget, reqBody any, dst any) error {
+	var bodyReader io.Reader
+	if reqBody != nil {
+		b, err := json.Marshal(reqBody)
+		if err != nil {
+			return err
+		}
+		bodyReader = bytes.NewReader(b)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
+	if err != nil {
+		return err
+	}
+	req.SetBasicAuth(target.Username, target.Password)
+	if reqBody != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := c.HTTPClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("routeros %s status %d: %s", method, resp.StatusCode, string(msg))
+	}
+
+	if dst != nil {
+		return json.NewDecoder(io.LimitReader(resp.Body, 1<<20)).Decode(dst)
+	}
+	return nil
+}

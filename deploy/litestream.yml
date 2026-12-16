@@ -1,0 +1,10 @@
+dbs:
+  - path: /var/lib/gnet/gnet.db
+    replicas:
+      - type: s3
+        bucket: ${LITESTREAM_S3_BUCKET}
+        path: gnet-engine/gnet.db
+        endpoint: ${LITESTREAM_S3_ENDPOINT}
+        sync-interval: 10s
+        retention: 168h
+        snapshot-interval: 6h

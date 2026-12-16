@@ -1,0 +1,39 @@
+# Binaries & build artifacts
+/gnet-engine
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+/dist/
+/build/
+
+# Frontend
+web/node_modules/
+web/.svelte-kit/
+web/build/
+
+# Database & backups
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+pre-mig-*.db
+
+# Secrets & environment
+.env
+.env.*
+*.pem
+*.key
+secrets/
+
+# IDE & OS
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+
+# Internal planning
+.gsd/
