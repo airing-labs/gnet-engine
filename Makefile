@@ -1,6 +1,6 @@
-BINARY := gnet-engine
-CMD := ./cmd/gnet-engine
-DB_PATH ?= ./gnet.db
+BINARY := valreta
+CMD := ./cmd/valreta
+DB_PATH ?= ./valreta.db
 
 .PHONY: build-web build build-all build-linux test vet fmt backup restore-test clean
 

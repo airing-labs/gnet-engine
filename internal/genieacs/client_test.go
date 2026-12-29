@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/circuit"
+	"github.com/airing-labs/valreta/internal/circuit"
 )
 
 // AT-09 (client): projection query, singleflight dedup, 30s TTL cache, and circuit breaker.

@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/auth"
-	"github.com/airing-labs/gnet-engine/internal/kml"
+	"github.com/airing-labs/valreta/internal/auth"
+	"github.com/airing-labs/valreta/internal/kml"
 )
 
 type kmlRouteDTO struct {

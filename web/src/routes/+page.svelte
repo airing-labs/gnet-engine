@@ -66,9 +66,9 @@
 	// Forms
 	let custForm = $state({ code: '', full_name: '', phone_e164: '', pppoe_username: '', router_id: '', plan_id: '', due_day: 10 });
 	let planForm = $state({ name: '', dpp_amount: 150000, mikrotik_profile: '20M', isolir_profile: 'ISOLIR' });
-	let routerForm = $state({ name: '', host: '', api_port: 8728, username: 'gnet', secret_ref: 'GNET_RTR_MAIN' });
+	let routerForm = $state({ name: '', host: '', api_port: 8728, username: 'valreta', secret_ref: 'VALRETA_RTR_MAIN' });
 	let acsForm = $state({ name: '', base_url: '', secret_ref: '' });
-	let oltForm = $state({ name: '', vendor: 'ZTE_C320', host: '', port: 23, username: 'noc', secret_ref: 'GNET_OLT_1' });
+	let oltForm = $state({ name: '', vendor: 'ZTE_C320', host: '', port: 23, username: 'noc', secret_ref: 'VALRETA_OLT_1' });
 	let budgetForm = $state({ distance_km: 2.0, wavelength_nm: 1310, splitter_ratio: '1:8' });
 	let kmlFiles = $state<FileList | null>(null);
 	let kmlName = $state('');
@@ -76,7 +76,7 @@
 	let kmlSplitter = $state('1:8');
 
 	onMount(() => {
-		const saved = localStorage.getItem('gnet_token');
+		const saved = localStorage.getItem('valreta_token');
 		if (saved) {
 			token = saved;
 			void refreshAll();
@@ -112,7 +112,7 @@
 				body: JSON.stringify({ tenant_slug: tenantSlug, email, password })
 			});
 			token = res.token;
-			localStorage.setItem('gnet_token', token);
+			localStorage.setItem('valreta_token', token);
 			password = '';
 			await refreshAll();
 		} catch (e) {
@@ -124,7 +124,7 @@
 
 	function logout() {
 		token = '';
-		localStorage.removeItem('gnet_token');
+		localStorage.removeItem('valreta_token');
 	}
 
 	async function refreshAll() {
@@ -194,7 +194,7 @@
 		errMsg = '';
 		try {
 			await api('/api/v1/olts', { method: 'POST', body: JSON.stringify(oltForm) });
-			oltForm = { name: '', vendor: 'ZTE_C320', host: '', port: 23, username: 'noc', secret_ref: 'GNET_OLT_1' };
+			oltForm = { name: '', vendor: 'ZTE_C320', host: '', port: 23, username: 'noc', secret_ref: 'VALRETA_OLT_1' };
 			notice = 'OLT ditambahkan (mode read-only).';
 			await refreshAll();
 		} catch (e) {
@@ -303,7 +303,7 @@
 		errMsg = '';
 		try {
 			await api('/api/v1/routers', { method: 'POST', body: JSON.stringify(routerForm) });
-			routerForm = { name: '', host: '', api_port: 8728, username: 'gnet', secret_ref: 'GNET_RTR_MAIN' };
+			routerForm = { name: '', host: '', api_port: 8728, username: 'valreta', secret_ref: 'VALRETA_RTR_MAIN' };
 			notice = 'Router ditambahkan.';
 			await refreshAll();
 		} catch (e) {
@@ -317,7 +317,7 @@
 		const url = URL.createObjectURL(blob);
 		const a = document.createElement('a');
 		a.href = url;
-		a.download = 'gnet-invoices-tax.csv';
+		a.download = 'valreta-invoices-tax.csv';
 		a.click();
 		URL.revokeObjectURL(url);
 	}
@@ -327,7 +327,7 @@
 	<header class="topbar">
 		<div class="brand">
 			<span class="dot"></span>
-			<strong>G-NET Engine</strong>
+			<strong>Valreta</strong>
 			<small>ISP Core</small>
 		</div>
 		{#if token}

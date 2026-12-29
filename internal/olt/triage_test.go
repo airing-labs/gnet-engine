@@ -12,7 +12,7 @@ import (
 	"github.com/airing-labs/fiberdoctor/pkg/driver"
 	"github.com/airing-labs/fiberdoctor/pkg/driver/cdata"
 	"github.com/airing-labs/fiberdoctor/pkg/driver/zte"
-	"github.com/airing-labs/gnet-engine/internal/circuit"
+	"github.com/airing-labs/valreta/internal/circuit"
 )
 
 // AT-10: Synthetic RFC 5737 golden fixtures for ZTE C320 and C-Data verify

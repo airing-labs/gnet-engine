@@ -14,7 +14,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/circuit"
+	"github.com/airing-labs/valreta/internal/circuit"
 	"golang.org/x/sync/singleflight"
 )
 

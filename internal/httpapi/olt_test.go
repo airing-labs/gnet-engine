@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"github.com/airing-labs/fiberdoctor/pkg/driver"
-	"github.com/airing-labs/gnet-engine/internal/config"
-	"github.com/airing-labs/gnet-engine/internal/db"
-	"github.com/airing-labs/gnet-engine/internal/httpapi"
-	"github.com/airing-labs/gnet-engine/internal/olt"
+	"github.com/airing-labs/valreta/internal/config"
+	"github.com/airing-labs/valreta/internal/db"
+	"github.com/airing-labs/valreta/internal/httpapi"
+	"github.com/airing-labs/valreta/internal/olt"
 )
 
 type fakeOLTReader struct {

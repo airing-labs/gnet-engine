@@ -10,7 +10,7 @@ import (
 	"github.com/airing-labs/fiberdoctor/pkg/driver"
 	_ "github.com/airing-labs/fiberdoctor/pkg/driver/cdata"
 	_ "github.com/airing-labs/fiberdoctor/pkg/driver/zte"
-	"github.com/airing-labs/gnet-engine/internal/circuit"
+	"github.com/airing-labs/valreta/internal/circuit"
 )
 
 // ErrCircuitOpen is returned immediately when an OLT endpoint's breaker is open.

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/auth"
-	"github.com/airing-labs/gnet-engine/internal/genieacs"
+	"github.com/airing-labs/valreta/internal/auth"
+	"github.com/airing-labs/valreta/internal/genieacs"
 )
 
 type acsEndpointDTO struct {

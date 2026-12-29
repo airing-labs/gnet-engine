@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/auth"
+	"github.com/airing-labs/valreta/internal/auth"
 )
 
 func (s *Server) handleIsolateCustomer(w http.ResponseWriter, r *http.Request) {

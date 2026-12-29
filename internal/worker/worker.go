@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/db"
-	"github.com/airing-labs/gnet-engine/internal/mikrotik"
-	"github.com/airing-labs/gnet-engine/internal/notify"
+	"github.com/airing-labs/valreta/internal/db"
+	"github.com/airing-labs/valreta/internal/mikrotik"
+	"github.com/airing-labs/valreta/internal/notify"
 )
 
 // Runner executes background provisioning and notification outbox loops.

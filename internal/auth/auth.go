@@ -17,7 +17,7 @@ import (
 
 type ctxKey string
 
-const claimsCtxKey ctxKey = "gnet_claims"
+const claimsCtxKey ctxKey = "valreta_claims"
 
 // Claims stores verified operator identity and tenant boundary.
 type Claims struct {
