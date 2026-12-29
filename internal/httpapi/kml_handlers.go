@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/airing-labs/valreta/internal/audit"
 	"github.com/airing-labs/valreta/internal/auth"
 	"github.com/airing-labs/valreta/internal/kml"
 )
@@ -112,10 +113,15 @@ func (s *Server) handleUploadKMLRoute(w http.ResponseWriter, r *http.Request) {
 
 	id := auth.NewID("kml")
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err = s.store.ExecWrite(r.Context(), `
+	err = s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO kml_routes (id, tenant_id, name, wavelength_nm, distance_km, total_loss_db, geojson_summary, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, id, claims.TenantID, routeName, budget.WavelengthNM, budget.DistanceKM, budget.TotalLossDB, parsed.GeoJSONSummary, now)
+	`, id, claims.TenantID, routeName, budget.WavelengthNM, budget.DistanceKM, budget.TotalLossDB, parsed.GeoJSONSummary, now); err != nil {
+			return err
+		}
+		return audit.Record(r.Context(), tx, auditEntry(r, "kml_route.uploaded", "kml_route", id, map[string]any{"name": routeName}))
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "save kml route failed")
 		return

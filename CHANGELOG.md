@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Upgrade notes
+- Back up the database before upgrading. V0.1 adds versioned migrations (`schema_migrations`) and an append-only `audit_logs` table; there is no automatic downgrade.
+- `OPERATOR` accounts lose access to ADMIN-only endpoints: creating routers, OLTs, ACS endpoints, and plans, rebooting CPE, and issuing credit notes.
+
 ### Changed
 - **Breaking:** project renamed from `gnet-engine` to `valreta`: Go module path, binary, systemd unit, and `/opt`, `/etc`, `/var/lib` directories.
 - **Breaking:** environment variables renamed from `GNET_*` to `VALRETA_*`. Startup fails if a `GNET_*` variable is still set.

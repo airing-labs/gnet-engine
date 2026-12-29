@@ -15,7 +15,7 @@ Uang dan status tagihan, kredensial router serta payment gateway, data pribadi p
 | S3 | Perangkat, rahasia, dan pengaturan pembayaran hanya bisa diubah `ADMIN` | V0 |
 | S4 | Alamat tujuan koneksi keluar diperiksa setelah resolusi DNS | V0 |
 | S5 | Kabar pembayaran diverifikasi per tenant, lalu dicocokkan dengan invoice dan sisa tagihannya | V0 |
-| S6 | Semua perubahan penting masuk audit yang hanya bisa ditambah | V0 |
+| S6 | Semua perubahan penting masuk audit yang hanya bisa ditambah; isi audit memakai allowlist per aksi, tanpa rahasia, token, kata sandi, atau data pribadi lengkap | V0 |
 | S7 | Setiap endpoint punya tes tenant A tidak dapat membaca atau mengubah milik tenant B | V0 dan seterusnya |
 | S8 | Isolir massal punya mode bayangan, batas jumlah, dan tombol berhenti | V3 |
 | S9 | Sesi portal terpisah dari operator, dengan kode sekali pakai yang dibatasi | V5 |

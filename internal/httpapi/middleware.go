@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/airing-labs/valreta/internal/audit"
 	"github.com/airing-labs/valreta/internal/auth"
 )
 
@@ -83,4 +84,30 @@ func decodeJSON(r *http.Request, dst any) error {
 	dec := json.NewDecoder(http.MaxBytesReader(nil, r.Body, 1<<20))
 	dec.DisallowUnknownFields()
 	return dec.Decode(dst)
+}
+
+// RequireRole allows only the listed roles. Unknown roles are rejected.
+// It runs before the handler reads the request body.
+func RequireRole(roles []string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		claims, ok := auth.ClaimsFromContext(r.Context())
+		if !ok {
+			writeError(w, http.StatusUnauthorized, "missing claims")
+			return
+		}
+		for _, role := range roles {
+			if strings.EqualFold(claims.Role, role) {
+				next(w, r)
+				return
+			}
+		}
+		writeError(w, http.StatusForbidden, "role "+claims.Role+" is not allowed for this endpoint")
+	}
+}
+
+// auditEntry builds an audit entry from the caller's claims.
+func auditEntry(r *http.Request, action, entityType, entityID string, detail map[string]any) audit.Entry {
+	claims, _ := auth.ClaimsFromContext(r.Context())
+	return audit.Entry{TenantID: claims.TenantID, ActorID: claims.Sub, ActorRole: claims.Role,
+		Action: action, EntityType: entityType, EntityID: entityID, Detail: detail}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/airing-labs/fiberdoctor/pkg/driver"
+	"github.com/airing-labs/valreta/internal/audit"
 	"github.com/airing-labs/valreta/internal/auth"
 	"github.com/airing-labs/valreta/internal/genieacs"
 	"github.com/airing-labs/valreta/internal/olt"
@@ -88,10 +89,15 @@ func (s *Server) handleCreateOLT(w http.ResponseWriter, r *http.Request) {
 
 	id := auth.NewID("olt")
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := s.store.ExecWrite(r.Context(), `
+	err := s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO olt_devices (id, tenant_id, name, vendor, host, port, username, secret_ref, is_active, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-	`, id, claims.TenantID, req.Name, req.Vendor, req.Host, req.Port, req.Username, req.SecretRef, now)
+	`, id, claims.TenantID, req.Name, req.Vendor, req.Host, req.Port, req.Username, req.SecretRef, now); err != nil {
+			return err
+		}
+		return audit.Record(r.Context(), tx, auditEntry(r, "olt.created", "olt", id, map[string]any{"name": req.Name, "vendor": req.Vendor}))
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "create olt failed")
 		return

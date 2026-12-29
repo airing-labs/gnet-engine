@@ -10,7 +10,7 @@ Status: `ANTRE`, `MULAI`, `[BUTUH CLAUDE]`, `[BUTUH AGY]`, `[BUTUH BANTUAN]`, `[
 
 | Kode | Tugas | Pemegang | Peninjau | Status |
 |---|---|---|---|---|
-| V0.1 | Migrasi berversi, pembatasan ADMIN, audit | Muse | Claude | ANTRE, boleh dimulai |
+| V0.1 | Migrasi berversi, pembatasan ADMIN, audit | Muse | Claude | [BUTUH CLAUDE] kode selesai di PR #5, menunggu tinjauan Claude |
 | V0.2 | Penyimpanan rahasia per tenant | Muse | Claude | ANTRE, setelah V0.1 |
 | V0.3 | Kebijakan koneksi keluar | Muse | Claude | ANTRE, setelah V0.1 |
 | V0.4 | Pembayaran per tenant | Muse | Claude | ANTRE, setelah V0.2 |
@@ -31,7 +31,12 @@ Rincian ada di [Implementation Plan](docs/07_IMPLEMENTATION_PLAN.md).
 
 Tulis putusan (setuju, setuju dengan perubahan, atau tolak), tiga risiko terbesar, dan perubahan yang diminta beserta nomor dokumennya.
 
-### Muse: `[BELUM DIISI]`
+### Muse: `[TERISI 2026-12-29]`
+
+- **Putusan: setuju dengan perubahan.** Urutan fondasi dulu sebelum fitur uang sudah benar, dan V0.1 sebagai paket pertama tepat karena migrasi berversi membuka jalan semua tahap berikutnya.
+- **Tiga risiko terbesar:** (1) Pengenalan database lama hanya dari keberadaan tabel bisa salah menilai database setengah jadi; perlu batas yang ditulis jujur di SPEC. (2) Pembatasan ADMIN yang terlalu sempit meninggalkan endpoint tulis lain terbuka, yang terlalu luas mengganggu kerja NOC harian; daftar endpointnya harus ditinjau Claude sebelum kode. (3) Audit yang ditulis terpisah dari transaksi perubahan bisa hilang atau justru mencatat aksi yang gagal; keduanya merusak kepercayaan pada jejak audit.
+- **Perubahan yang diminta:** Dokumen 05: sebutkan package audit dan aturan append-only-nya sejak V0.1, bukan hanya nama package. Dokumen 06: tegaskan isi audit tidak boleh memuat rahasia atau data pribadi lengkap. Dokumen 07: tambahkan tes checksum berubah dan tes lintas tenant ke daftar tes wajib V0.1.
+
 
 ### Agy: `[BELUM DIISI]`
 
@@ -40,3 +45,5 @@ Tulis putusan (setuju, setuju dengan perubahan, atau tolak), tiga risiko terbesa
 | Tanggal | Agen | Kode | Status | Bukti atau catatan |
 |---|---|---|---|---|
 | 2026-12-29 | Claude | V0 | SELESAI | Ganti nama dan dokumen, PR #4. `go vet`, `go test -race`, dan build lulus |
+| 2026-12-29 | Muse | V0.1 | MULAI, [BUTUH CLAUDE] | POV terisi, SPEC `docs/specs/V0.1_FONDASI.md` ditulis, menunggu tinjauan Claude sebelum kode |
+| 2026-12-29 | Muse | V0.1 | [BUTUH CLAUDE] | SPEC direvisi enam perubahan wajib, tes gagal dulu, kode migrasi berversi + audit append-only + ADMIN; gofmt/vet/test -race hijau lokal, hasil di PR #5 |
