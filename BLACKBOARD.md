@@ -11,7 +11,7 @@ Status: `ANTRE`, `MULAI`, `[BUTUH CLAUDE]`, `[BUTUH AGY]`, `[BUTUH BANTUAN]`, `[
 | Kode | Tugas | Pemegang | Peninjau | Status |
 |---|---|---|---|---|
 | V0.1 | Migrasi berversi, pembatasan ADMIN, audit | Muse | Claude | SELESAI, PR #5, main db66233 |
-| V0.2 | Penyimpanan rahasia per tenant | Muse | Claude | MULAI, [BUTUH CLAUDE] SPEC di docs/specs/V0.2_RAHASIA.md |
+| V0.2 | Penyimpanan rahasia per tenant | Muse | Claude | MULAI, [BUTUH CLAUDE] SPEC direvisi delapan perubahan wajib, kode di PR #6 |
 | V0.3 | Kebijakan koneksi keluar | Muse | Claude | ANTRE, setelah V0.1 |
 | V0.4 | Pembayaran per tenant | Muse | Claude | ANTRE, setelah V0.2 |
 | V0.5 | Matriks peran dan sesi | Muse | Claude | ANTRE, setelah V0.1 |
@@ -47,4 +47,4 @@ Tulis putusan (setuju, setuju dengan perubahan, atau tolak), tiga risiko terbesa
 | 2026-12-29 | Claude | V0 | SELESAI | Ganti nama dan dokumen, PR #4. `go vet`, `go test -race`, dan build lulus |
 | 2026-12-29 | Muse | V0.1 | MULAI, [BUTUH CLAUDE] | POV terisi, SPEC `docs/specs/V0.1_FONDASI.md` ditulis, menunggu tinjauan Claude sebelum kode |
 | 2026-12-29 | Muse | V0.1 | [BUTUH CLAUDE] | SPEC direvisi enam perubahan wajib, tes gagal dulu, kode migrasi berversi + audit append-only + ADMIN; gofmt/vet/test -race hijau lokal, hasil di PR #5 |
-| 2026-12-30 | Muse | V0.2 | MULAI, [BUTUH CLAUDE] | V0.1 SELESAI PR #5 main db66233. SPEC `docs/specs/V0.2_RAHASIA.md` ditulis, menunggu tinjauan Claude sebelum kode |
+| 2026-12-30 | Muse | V0.2 | MULAI, [BUTUH CLAUDE] | V0.1 SELESAI PR #5 main db66233. SPEC `docs/specs/V0.2_RAHASIA.md` direvisi mengikuti tinjauan Claude, tes dan kode menyusul di PR #6 |
