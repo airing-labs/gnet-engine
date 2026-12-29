@@ -1,10 +1,10 @@
-# Contributing to gnet-engine
+# Contributing to valreta
 
 ## Quick Start
 
 ```bash
-git clone https://github.com/airing-labs/gnet-engine.git
-cd gnet-engine
+git clone https://github.com/airing-labs/valreta.git
+cd valreta
 cd web && npm ci && npm run build && cd ..
 CGO_ENABLED=1 go test -race -count=1 ./...
 ```

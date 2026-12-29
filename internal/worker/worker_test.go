@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/db"
-	"github.com/airing-labs/gnet-engine/internal/mikrotik"
+	"github.com/airing-labs/valreta/internal/db"
+	"github.com/airing-labs/valreta/internal/mikrotik"
 )
 
 type fakeProvisioner struct {

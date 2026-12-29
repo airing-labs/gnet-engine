@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/airing-labs/gnet-engine/internal/kml"
+	"github.com/airing-labs/valreta/internal/kml"
 )
 
 func buildKMLMultipart(t *testing.T, filename string, content []byte, fields map[string]string) (*bytes.Buffer, string) {

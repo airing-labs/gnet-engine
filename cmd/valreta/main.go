@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/config"
-	"github.com/airing-labs/gnet-engine/internal/db"
-	"github.com/airing-labs/gnet-engine/internal/httpapi"
-	"github.com/airing-labs/gnet-engine/internal/mikrotik"
-	"github.com/airing-labs/gnet-engine/internal/notify"
-	"github.com/airing-labs/gnet-engine/internal/worker"
+	"github.com/airing-labs/valreta/internal/config"
+	"github.com/airing-labs/valreta/internal/db"
+	"github.com/airing-labs/valreta/internal/httpapi"
+	"github.com/airing-labs/valreta/internal/mikrotik"
+	"github.com/airing-labs/valreta/internal/notify"
+	"github.com/airing-labs/valreta/internal/worker"
 )
 
 func main() {
@@ -56,7 +56,7 @@ func main() {
 	}
 
 	go func() {
-		logger.Info("gnet-engine listening", "addr", cfg.Addr, "env", cfg.Env)
+		logger.Info("valreta listening", "addr", cfg.Addr, "env", cfg.Env)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server error", "err", err)
 			os.Exit(1)

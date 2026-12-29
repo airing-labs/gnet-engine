@@ -1,4 +1,4 @@
-module github.com/airing-labs/gnet-engine
+module github.com/airing-labs/valreta
 
 go 1.25.0
 

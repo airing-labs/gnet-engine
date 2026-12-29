@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/airing-labs/fiberdoctor/pkg/driver"
-	"github.com/airing-labs/gnet-engine/internal/auth"
-	"github.com/airing-labs/gnet-engine/internal/genieacs"
-	"github.com/airing-labs/gnet-engine/internal/olt"
+	"github.com/airing-labs/valreta/internal/auth"
+	"github.com/airing-labs/valreta/internal/genieacs"
+	"github.com/airing-labs/valreta/internal/olt"
 )
 
 type oltDeviceDTO struct {

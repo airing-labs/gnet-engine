@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/auth"
+	"github.com/airing-labs/valreta/internal/auth"
 )
 
 func seedOperatorWithRole(t *testing.T, h http.Handler, tenantID, email, password, role string, storeExec func(ctx context.Context, q string, args ...any) error) {

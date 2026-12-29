@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+- **Breaking:** project renamed from `gnet-engine` to `valreta`: Go module path, binary, systemd unit, and `/opt`, `/etc`, `/var/lib` directories.
+- **Breaking:** environment variables renamed from `GNET_*` to `VALRETA_*`. Startup fails if a `GNET_*` variable is still set.
+- **Breaking:** default database file is now `valreta.db`. To upgrade, stop the service and move `gnet.db` together with its `-wal` and `-shm` files. Browser sessions must sign in again.
+- **Breaking:** the Litestream replica path changed, so the first backup after upgrading starts a new replica. Keep the old one until a restore from the new one is verified.
+- README no longer claims role guards on every endpoint.
+
+### Added
+- Product documents 01-07, agent roles, and handover board.
+
 ## [0.1.0] - 2026-12-16
 
 ### Added

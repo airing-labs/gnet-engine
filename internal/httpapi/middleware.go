@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/auth"
+	"github.com/airing-labs/valreta/internal/auth"
 )
 
 type statusRecorder struct {
@@ -44,7 +44,7 @@ func RequireAuth(jwtSecret string, next http.Handler) http.Handler {
 			token = strings.TrimSpace(strings.TrimPrefix(hdr, "Bearer "))
 		}
 		if token == "" {
-			if c, err := r.Cookie("gnet_token"); err == nil {
+			if c, err := r.Cookie("valreta_token"); err == nil {
 				token = c.Value
 			}
 		}

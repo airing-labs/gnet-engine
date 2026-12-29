@@ -11,15 +11,15 @@ import (
 	"sync"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/auth"
-	"github.com/airing-labs/gnet-engine/internal/config"
-	"github.com/airing-labs/gnet-engine/internal/db"
-	"github.com/airing-labs/gnet-engine/internal/genieacs"
-	"github.com/airing-labs/gnet-engine/internal/olt"
-	"github.com/airing-labs/gnet-engine/internal/web"
+	"github.com/airing-labs/valreta/internal/auth"
+	"github.com/airing-labs/valreta/internal/config"
+	"github.com/airing-labs/valreta/internal/db"
+	"github.com/airing-labs/valreta/internal/genieacs"
+	"github.com/airing-labs/valreta/internal/olt"
+	"github.com/airing-labs/valreta/internal/web"
 )
 
-// Server wires HTTP routes for G-NET Engine.
+// Server wires HTTP routes for Valreta.
 type Server struct {
 	store          *db.Store
 	cfg            config.Config

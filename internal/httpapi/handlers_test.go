@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/airing-labs/gnet-engine/internal/auth"
-	"github.com/airing-labs/gnet-engine/internal/config"
-	"github.com/airing-labs/gnet-engine/internal/db"
-	"github.com/airing-labs/gnet-engine/internal/httpapi"
+	"github.com/airing-labs/valreta/internal/auth"
+	"github.com/airing-labs/valreta/internal/config"
+	"github.com/airing-labs/valreta/internal/db"
+	"github.com/airing-labs/valreta/internal/httpapi"
 )
 
 func newTestServer(t *testing.T) (*db.Store, http.Handler, config.Config) {
@@ -131,7 +131,7 @@ func TestAT07_MultiTenantIsolation(t *testing.T) {
 	_ = json.Unmarshal(recPlan.Body.Bytes(), &planRes)
 
 	recRtr := doAuthed(tokA, http.MethodPost, "/api/v1/routers", map[string]any{
-		"name": "CCR-Core", "host": "192.0.2.10", "username": "gnet", "secret_ref": "ENV_RTR_1",
+		"name": "CCR-Core", "host": "192.0.2.10", "username": "valreta", "secret_ref": "ENV_RTR_1",
 	})
 	if recRtr.Code != http.StatusCreated {
 		t.Fatalf("create router: %d %s", recRtr.Code, recRtr.Body.String())
