@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/airing-labs/valreta/internal/audit"
 	"github.com/airing-labs/valreta/internal/auth"
 	"github.com/airing-labs/valreta/internal/genieacs"
 )
@@ -74,10 +75,15 @@ func (s *Server) handleCreateACSEndpoint(w http.ResponseWriter, r *http.Request)
 
 	id := auth.NewID("acs")
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err = s.store.ExecWrite(r.Context(), `
+	err = s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO acs_endpoints (id, tenant_id, name, base_url, secret_ref, is_active, created_at)
 		VALUES (?, ?, ?, ?, ?, 1, ?)
-	`, id, claims.TenantID, req.Name, req.BaseURL, req.SecretRef, now)
+	`, id, claims.TenantID, req.Name, req.BaseURL, req.SecretRef, now); err != nil {
+			return err
+		}
+		return audit.Record(r.Context(), tx, auditEntry(r, "acs_endpoint.created", "acs_endpoint", id, map[string]any{"name": req.Name}))
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "create acs endpoint failed")
 		return
@@ -156,10 +162,6 @@ func (s *Server) handleGetCustomerCPE(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleRebootCustomerCPE(w http.ResponseWriter, r *http.Request) {
 	claims, _ := auth.ClaimsFromContext(r.Context())
-	if !strings.EqualFold(claims.Role, "ADMIN") {
-		writeError(w, http.StatusForbidden, "ADMIN role required for CPE reboot")
-		return
-	}
 
 	custID := r.PathValue("id")
 	if custID == "" {
@@ -191,7 +193,22 @@ func (s *Server) handleRebootCustomerCPE(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	if err := s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
+		return audit.Record(r.Context(), tx, auditEntry(r, "cpe.reboot.requested", "customer", custID, map[string]any{"customer_id": custID}))
+	}); err != nil {
+		writeError(w, http.StatusInternalServerError, "audit reboot request failed")
+		return
+	}
 	rebootErr := s.genie.RebootCPE(r.Context(), ep, st.DeviceID)
+	auditAction := "cpe.reboot.succeeded"
+	if rebootErr != nil {
+		auditAction = "cpe.reboot.failed"
+	}
+	if err := s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
+		return audit.Record(r.Context(), tx, auditEntry(r, auditAction, "customer", custID, map[string]any{"customer_id": custID}))
+	}); err != nil && s.logger != nil {
+		s.logger.Error("audit reboot result failed", "error", err)
+	}
 	result := "SUCCESS"
 	if rebootErr != nil {
 		result = "FAILED"

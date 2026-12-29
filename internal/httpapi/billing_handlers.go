@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/airing-labs/valreta/internal/audit"
 	"github.com/airing-labs/valreta/internal/auth"
 	"github.com/airing-labs/valreta/internal/billing"
 )
@@ -211,6 +212,11 @@ func (s *Server) handleCreateCreditNote(w http.ResponseWriter, r *http.Request) 
 		if err != nil {
 			statusCode = http.StatusInternalServerError
 			errMsg = "insert credit note failed"
+			return err
+		}
+		if err := audit.Record(r.Context(), tx, auditEntry(r, "credit_note.created", "credit_note", cnID, map[string]any{"invoice_id": invoiceID, "amount": req.Amount})); err != nil {
+			statusCode = http.StatusInternalServerError
+			errMsg = "audit credit note failed"
 			return err
 		}
 		return nil

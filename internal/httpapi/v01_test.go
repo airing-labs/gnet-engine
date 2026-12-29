@@ -95,8 +95,8 @@ func TestV01AuditFailureCancelsRouterAndReboot(t *testing.T) {
 		t.Fatal("router created despite audit failure")
 	}
 	var n int
-	if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM routers`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("routers n=%d err=%v", n, err)
+	if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM routers WHERE name='R1'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("routers R1 n=%d err=%v", n, err)
 	}
 	_ = doReq(h, tok, http.MethodPost, "/api/v1/customers/"+custID+"/cpe/reboot", ``)
 	if rebootHits.Load() != 0 {

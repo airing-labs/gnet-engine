@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/airing-labs/valreta/internal/audit"
 	"github.com/airing-labs/valreta/internal/auth"
 	"github.com/airing-labs/valreta/internal/config"
 	"github.com/airing-labs/valreta/internal/db"
@@ -57,36 +58,19 @@ func NewRouterWithDeps(store *db.Store, cfg config.Config, logger *slog.Logger, 
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", s.handleHealthz)
-	mux.HandleFunc("POST /api/v1/auth/login", s.handleLogin)
-	mux.HandleFunc("POST /webhooks/xendit", s.handleXenditWebhook)
-
+	for _, rt := range routeTable {
+		handler := rt.handler(s)
+		if rt.public {
+			mux.HandleFunc(rt.method+" "+rt.pattern, handler)
+		}
+	}
 	protected := http.NewServeMux()
-	protected.HandleFunc("GET /api/v1/plans", s.handleListPlans)
-	protected.HandleFunc("POST /api/v1/plans", s.handleCreatePlan)
-	protected.HandleFunc("GET /api/v1/routers", s.handleListRouters)
-	protected.HandleFunc("POST /api/v1/routers", s.handleCreateRouter)
-	protected.HandleFunc("GET /api/v1/customers", s.handleListCustomers)
-	protected.HandleFunc("POST /api/v1/customers", s.handleCreateCustomer)
-	protected.HandleFunc("POST /api/v1/customers/{id}/isolate", s.handleIsolateCustomer)
-	protected.HandleFunc("POST /api/v1/customers/{id}/unisolate", s.handleUnisolateCustomer)
-	protected.HandleFunc("GET /api/v1/customers/{id}/cpe", s.handleGetCustomerCPE)
-	protected.HandleFunc("POST /api/v1/customers/{id}/cpe/reboot", s.handleRebootCustomerCPE)
-	protected.HandleFunc("GET /api/v1/customers/{id}/optical", s.handleCustomerOptical)
-	protected.HandleFunc("GET /api/v1/acs/endpoints", s.handleListACSEndpoints)
-	protected.HandleFunc("POST /api/v1/acs/endpoints", s.handleCreateACSEndpoint)
-	protected.HandleFunc("GET /api/v1/olts", s.handleListOLTs)
-	protected.HandleFunc("POST /api/v1/olts", s.handleCreateOLT)
-	protected.HandleFunc("GET /api/v1/olts/{id}/triage", s.handleOLTTriage)
-	protected.HandleFunc("POST /api/v1/kml/routes", s.handleUploadKMLRoute)
-	protected.HandleFunc("GET /api/v1/kml/routes", s.handleListKMLRoutes)
-	protected.HandleFunc("GET /api/v1/kml/routes/{id}", s.handleGetKMLRoute)
-	protected.HandleFunc("POST /api/v1/kml/link-budget", s.handleComputeLinkBudget)
-	protected.HandleFunc("GET /api/v1/dashboard/summary", s.handleDashboardSummary)
-	protected.HandleFunc("GET /api/v1/invoices", s.handleListInvoices)
-	protected.HandleFunc("POST /api/v1/invoices", s.handleCreateInvoice)
-	protected.HandleFunc("GET /api/v1/invoices/export.csv", s.handleExportInvoicesCSV)
-	protected.HandleFunc("POST /api/v1/invoices/{id}/credit-note", s.handleCreateCreditNote)
+	for _, rt := range routeTable {
+		if rt.public {
+			continue
+		}
+		protected.HandleFunc(rt.method+" "+rt.pattern, RequireRole(rt.roles, rt.handler(s)))
+	}
 
 	mux.Handle("/api/v1/", RequireAuth(cfg.JWTSecret, protected))
 
@@ -245,10 +229,15 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 
 	id := auth.NewID("pln")
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := s.store.ExecWrite(r.Context(), `
+	err := s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO plans (id, tenant_id, name, dpp_amount, mikrotik_profile, isolir_profile, billing_cycle_days, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-	`, id, claims.TenantID, req.Name, req.DPPAmount, req.MikrotikProfile, req.IsolirProfile, req.BillingCycleDays, now)
+	`, id, claims.TenantID, req.Name, req.DPPAmount, req.MikrotikProfile, req.IsolirProfile, req.BillingCycleDays, now); err != nil {
+			return err
+		}
+		return audit.Record(r.Context(), tx, auditEntry(r, "plan.created", "plan", id, map[string]any{"name": req.Name, "dpp_amount": req.DPPAmount}))
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "create plan failed")
 		return
@@ -327,10 +316,15 @@ func (s *Server) handleCreateRouter(w http.ResponseWriter, r *http.Request) {
 
 	id := auth.NewID("rtr")
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, err := s.store.ExecWrite(r.Context(), `
+	err := s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO routers (id, tenant_id, name, host, api_port, username, secret_ref, is_active, created_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
-	`, id, claims.TenantID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Host), req.APIPort, strings.TrimSpace(req.Username), strings.TrimSpace(req.SecretRef), now)
+	`, id, claims.TenantID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Host), req.APIPort, strings.TrimSpace(req.Username), strings.TrimSpace(req.SecretRef), now); err != nil {
+			return err
+		}
+		return audit.Record(r.Context(), tx, auditEntry(r, "router.created", "router", id, map[string]any{"name": strings.TrimSpace(req.Name)}))
+	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "create router failed")
 		return
