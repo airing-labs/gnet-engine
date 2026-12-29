@@ -1,8 +1,8 @@
 package httpapi_test
 
 import (
-	"bytes"
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -36,6 +36,14 @@ func TestV01OperatorRejectedAdminEndpoints(t *testing.T) {
 		if rec := doReq(h, tokOp, http.MethodPost, p, `{}`); rec.Code != http.StatusForbidden {
 			t.Fatalf("OPERATOR POST %s = %d, want 403 (%s)", p, rec.Code, rec.Body.String())
 		}
+	}
+	seedOperatorWithRole(t, h, "t_example", "lower@example.net", "SecretPass123!", "admin", func(ctx context.Context, q string, args ...any) error {
+		_, err := store.ExecWrite(ctx, q, args...)
+		return err
+	})
+	tokLower := loginHelper(t, h, "example-isp", "lower@example.net", "SecretPass123!")
+	if rec := doReq(h, tokLower, http.MethodPost, "/api/v1/plans", `{"name":"P","dpp_amount":1000,"mikrotik_profile":"10M"}`); rec.Code != http.StatusCreated {
+		t.Fatalf("lowercase admin POST plans = %d, want 201 (%s)", rec.Code, rec.Body.String())
 	}
 	bogus, err := auth.SignJWT(cfg.JWTSecret, auth.Claims{Sub: "op_x", TenantID: "t_example", Role: "BOGUS"}, time.Hour)
 	if err != nil {
@@ -102,22 +110,96 @@ func TestV01AuditFailureCancelsRouterAndReboot(t *testing.T) {
 	if rebootHits.Load() != 0 {
 		t.Fatalf("reboot sent despite audit failure, hits=%d", rebootHits.Load())
 	}
-	_ = bytes.MinRead
 }
 
 func TestV01CrossTenantCreditNote(t *testing.T) {
 	store, h, _ := newTestServer(t)
 	seedTenantOperator(t, store, "t_example", "example-isp", "admin@example.net", "SecretPass123!")
-	seedTenantOperator(t, store, "t_other", "otherisp", "admin@other.id", "SecretPass123!")
+	seedTenantOperator(t, store, "t_other", "other-isp", "admin@example.org", "SecretPass123!")
 	tokA := loginHelper(t, h, "example-isp", "admin@example.net", "SecretPass123!")
-	tokB := loginHelper(t, h, "otherisp", "admin@other.id", "SecretPass123!")
-	_ = setupBillingFixture(t, h, tokA)
-	var invID string
-	if err := store.Reader.QueryRow(`SELECT id FROM invoices LIMIT 1`).Scan(&invID); err != nil {
-		// fixture may not create invoice; cross-tenant on unknown id still 404
-		invID = "inv_missing"
+	tokB := loginHelper(t, h, "other-isp", "admin@example.org", "SecretPass123!")
+	custID := setupBillingFixture(t, h, tokA)
+	recInv := doReq(h, tokA, http.MethodPost, "/api/v1/invoices", `{"customer_id":"`+custID+`"}`)
+	if recInv.Code != http.StatusCreated {
+		t.Fatalf("create invoice tenant A=%d %s", recInv.Code, recInv.Body.String())
 	}
-	if rec := doReq(h, tokB, http.MethodPost, "/api/v1/invoices/"+invID+"/credit-note", `{"amount":1,"reason":"x"}`); rec.Code != http.StatusNotFound {
+	var inv struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(recInv.Body.Bytes(), &inv); err != nil || inv.ID == "" {
+		t.Fatalf("invoice id: %v %s", err, recInv.Body.String())
+	}
+	if rec := doReq(h, tokB, http.MethodPost, "/api/v1/invoices/"+inv.ID+"/credit-note", `{"amount":1,"reason":"x"}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("cross tenant credit-note=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(h, tokB, http.MethodPost, "/api/v1/customers/"+custID+"/cpe/reboot", ``); rec.Code != http.StatusNotFound {
+		t.Fatalf("cross tenant reboot=%d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func mockACSReboot(t *testing.T, onReboot func()) string {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.Method == http.MethodPost {
+			if onReboot != nil {
+				onReboot()
+			}
+			_, _ = w.Write([]byte(`{"_id":"task_1"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`[{"_id":"dev1","_deviceId":{"SerialNumber":"S1"},"VirtualParameters":{"pppoeUsername":{"_value":"siti@example.net"}}}]`))
+	}))
+	t.Cleanup(srv.Close)
+	return srv.URL
+}
+
+func TestV01RebootAuditSurvivesCustomerDelete(t *testing.T) {
+	acsURL := mockACSReboot(t, nil)
+	store, h, _ := newTestServer(t)
+	seedTenantOperator(t, store, "t_example", "example-isp", "admin@example.net", "SecretPass123!")
+	tok := loginHelper(t, h, "example-isp", "admin@example.net", "SecretPass123!")
+	custID := setupBillingFixture(t, h, tok)
+	if rec := doReq(h, tok, http.MethodPost, "/api/v1/acs/endpoints", `{"name":"ACS","base_url":"`+acsURL+`","secret_ref":""}`); rec.Code != http.StatusCreated {
+		t.Fatalf("acs %d %s", rec.Code, rec.Body.String())
+	}
+	if rec := doReq(h, tok, http.MethodPost, "/api/v1/customers/"+custID+"/cpe/reboot", ``); rec.Code != http.StatusAccepted {
+		t.Fatalf("reboot %d %s", rec.Code, rec.Body.String())
+	}
+	for _, action := range []string{"cpe.reboot.requested", "cpe.reboot.succeeded"} {
+		var n int
+		if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE action=? AND entity_id=?`, action, custID).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("audit %s n=%d err=%v", action, n, err)
+		}
+	}
+	if _, err := store.ExecWrite(context.Background(), `DELETE FROM customers WHERE id=?`, custID); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE entity_id=?`, custID).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("audit after customer delete n=%d err=%v", n, err)
+	}
+}
+
+func TestV01RebootAuditSurvivesClientDisconnect(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	acsURL := mockACSReboot(t, cancel)
+	store, h, _ := newTestServer(t)
+	seedTenantOperator(t, store, "t_example", "example-isp", "admin@example.net", "SecretPass123!")
+	tok := loginHelper(t, h, "example-isp", "admin@example.net", "SecretPass123!")
+	custID := setupBillingFixture(t, h, tok)
+	if rec := doReq(h, tok, http.MethodPost, "/api/v1/acs/endpoints", `{"name":"ACS","base_url":"`+acsURL+`","secret_ref":""}`); rec.Code != http.StatusCreated {
+		t.Fatalf("acs %d %s", rec.Code, rec.Body.String())
+	}
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/customers/"+custID+"/cpe/reboot", strings.NewReader("")).WithContext(ctx)
+	req.Header.Set("Authorization", "Bearer "+tok)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	var n int
+	if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE entity_id=? AND action IN ('cpe.reboot.succeeded','cpe.reboot.failed')`, custID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("reboot result audit after disconnect n=%d err=%v code=%d", n, err, rec.Code)
+	}
+	if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM cpe_audit_logs WHERE customer_id=?`, custID).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("cpe audit after disconnect n=%d err=%v", n, err)
 	}
 }
