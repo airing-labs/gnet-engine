@@ -27,7 +27,7 @@ Dikerjakan Muse di branch `muse/v0.1-fondasi`.
 4. Middleware peran untuk endpoint perangkat dan pengaturan.
 5. Tabel `audit_logs` yang hanya bisa ditambah dan tidak ikut terhapus bersama pelanggan.
 
-Tes wajib: start dua kali, start di database lama, migrasi gagal di tengah, `OPERATOR` ditolak, dan catatan audit tertulis.
+Tes wajib: start dua kali, start di database lama, migrasi gagal di tengah, checksum migrasi lama berubah ditolak, tes lintas tenant, `OPERATOR` ditolak, dan catatan audit tertulis.
 
 ## Uji lintas tahap
 

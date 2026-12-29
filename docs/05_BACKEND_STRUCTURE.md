@@ -25,7 +25,7 @@ Tabel: `tenants`, `operators`, `routers`, `plans`, `customers`, `invoices`, `cre
 | Package | Isi | Tahap |
 |---|---|---|
 | `internal/secret` | Enkripsi dan versi kunci | V0 |
-| `internal/audit` | Pencatatan perubahan | V0 |
+| `internal/audit` | Pencatatan perubahan append-only sejak V0.1: hanya tambah dan baca, ditegakkan trigger database, tanpa CASCADE | V0 |
 | `internal/subscriber` | Pelanggan, lokasi, layanan | V1 |
 | `internal/billing` (diperluas) | Periode, prorata, penerbitan, pengingat | V2 |
 | `internal/isolation` | Aturan isolir dan pengecualian | V3 |
