@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"database/sql"
-
 	"github.com/airing-labs/valreta/internal/audit"
 	"github.com/airing-labs/valreta/internal/auth"
 )
@@ -98,7 +96,7 @@ func RequireRole(roles []string, next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		for _, role := range roles {
-			if claims.Role == role {
+			if strings.EqualFold(claims.Role, role) {
 				next(w, r)
 				return
 			}
@@ -113,5 +111,3 @@ func auditEntry(r *http.Request, action, entityType, entityID string, detail map
 	return audit.Entry{TenantID: claims.TenantID, ActorID: claims.Sub, ActorRole: claims.Role,
 		Action: action, EntityType: entityType, EntityID: entityID, Detail: detail}
 }
-
-var _ = sql.ErrNoRows

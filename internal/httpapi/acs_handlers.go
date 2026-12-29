@@ -199,13 +199,16 @@ func (s *Server) handleRebootCustomerCPE(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "audit reboot request failed")
 		return
 	}
-	rebootErr := s.genie.RebootCPE(r.Context(), ep, st.DeviceID)
+	// The reboot and its audit records must survive a client disconnect.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 15*time.Second)
+	defer cancel()
+	rebootErr := s.genie.RebootCPE(ctx, ep, st.DeviceID)
 	auditAction := "cpe.reboot.succeeded"
 	if rebootErr != nil {
 		auditAction = "cpe.reboot.failed"
 	}
-	if err := s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
-		return audit.Record(r.Context(), tx, auditEntry(r, auditAction, "customer", custID, map[string]any{"customer_id": custID}))
+	if err := s.store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+		return audit.Record(ctx, tx, auditEntry(r, auditAction, "customer", custID, map[string]any{"customer_id": custID}))
 	}); err != nil && s.logger != nil {
 		s.logger.Error("audit reboot result failed", "error", err)
 	}
@@ -214,7 +217,7 @@ func (s *Server) handleRebootCustomerCPE(w http.ResponseWriter, r *http.Request)
 		result = "FAILED"
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
-	_, _ = s.store.ExecWrite(r.Context(), `
+	_, _ = s.store.ExecWrite(ctx, `
 		INSERT INTO cpe_audit_logs (id, tenant_id, customer_id, device_id, action, actor_id, result, created_at)
 		VALUES (?, ?, ?, ?, 'REBOOT', ?, ?, ?)
 	`, auth.NewID("aud"), claims.TenantID, custID, st.DeviceID, claims.Sub, result, now)
