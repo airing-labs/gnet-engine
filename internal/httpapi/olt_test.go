@@ -21,12 +21,16 @@ import (
 )
 
 type fakeOLTReader struct {
-	summary *driver.OLTSummary
-	onus    []driver.ONURecord
-	err     error
+	summary  *driver.OLTSummary
+	onus     []driver.ONURecord
+	err      error
+	calls    int
+	password string
 }
 
-func (f *fakeOLTReader) CaptureSummaryAndONUs(_ context.Context, _ olt.Target) (*driver.OLTSummary, []driver.ONURecord, error) {
+func (f *fakeOLTReader) CaptureSummaryAndONUs(_ context.Context, target olt.Target) (*driver.OLTSummary, []driver.ONURecord, error) {
+	f.calls++
+	f.password = target.Password
 	return f.summary, f.onus, f.err
 }
 
@@ -63,7 +67,7 @@ func TestAT10_OLTTriageAndCorrelatedOpticalAPI(t *testing.T) {
 		},
 	}
 
-	cfg := config.Config{Addr: ":0", DBPath: dbPath, JWTSecret: "test-secret-key-32-bytes-minimum", Env: "test"}
+	cfg := config.Config{Addr: ":0", DBPath: dbPath, JWTSecret: "test-secret-key-32-bytes-minimum", Env: "test", SecretKeys: testSecretKeys(t)}
 	h := httpapi.NewRouterWithDeps(store, cfg, slog.New(slog.NewJSONHandler(io.Discard, nil)), nil, fakeOLT)
 
 	seedTenantOperator(t, store, "t_example", "example-isp", "admin@example.net", "SecretPass123!")
@@ -74,21 +78,21 @@ func TestAT10_OLTTriageAndCorrelatedOpticalAPI(t *testing.T) {
 	custID := setupBillingFixture(t, h, tokA)
 
 	// Register ACS endpoint for Tenant A.
-	acsBody, _ := json.Marshal(map[string]string{"name": "ACS-Main", "base_url": mockACS.URL})
+	acsBody, _ := json.Marshal(map[string]any{"name": "ACS-Main", "base_url": mockACS.URL, "auth_required": false})
 	reqACS := httptest.NewRequest(http.MethodPost, "/api/v1/acs/endpoints", bytes.NewReader(acsBody))
 	reqACS.Header.Set("Authorization", "Bearer "+tokA)
 	h.ServeHTTP(httptest.NewRecorder(), reqACS)
 
-	// Register OLT device for Tenant A; verify secret_ref is NOT leaked.
+	// Register OLT device for Tenant A; verify the secret is NOT leaked.
 	oltBody, _ := json.Marshal(map[string]any{
 		"name": "OLT-Papringan", "vendor": "ZTE_C320", "host": "192.0.2.10",
-		"port": 23, "username": "noc", "secret_ref": "ENV_OLT_SECRET_123",
+		"port": 23, "username": "noc", "secret": "olt-pass-1",
 	})
 	reqOLT := httptest.NewRequest(http.MethodPost, "/api/v1/olts", bytes.NewReader(oltBody))
 	reqOLT.Header.Set("Authorization", "Bearer "+tokA)
 	recOLT := httptest.NewRecorder()
 	h.ServeHTTP(recOLT, reqOLT)
-	if recOLT.Code != http.StatusCreated || strings.Contains(recOLT.Body.String(), "ENV_OLT_SECRET_123") {
+	if recOLT.Code != http.StatusCreated || strings.Contains(recOLT.Body.String(), "olt-pass-1") {
 		t.Fatalf("create olt unexpected: %d %s", recOLT.Code, recOLT.Body.String())
 	}
 	var createdOLT struct{ ID string }

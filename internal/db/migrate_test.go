@@ -33,7 +33,7 @@ func TestMigrateStartTwice(t *testing.T) {
 		if err != nil {
 			t.Fatalf("open %d: %v", i, err)
 		}
-		if got := versions(t, s); len(got) != 3 || got[0] != 1 || got[2] != 3 {
+		if got := versions(t, s); len(got) != 4 || got[0] != 1 || got[3] != 4 {
 			t.Fatalf("versions=%v", got)
 		}
 		_ = s.Close()
@@ -51,7 +51,7 @@ func TestMigrateLegacyDBWithDataAndPartial002(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Simulate v0.1.0: no schema_migrations/audit, and part of 002 missing.
-	for _, q := range []string{`DROP TABLE IF EXISTS audit_logs`, `DROP TABLE IF EXISTS schema_migrations`, `DROP TABLE kml_routes`} {
+	for _, q := range []string{`DROP TABLE IF EXISTS audit_logs`, `DROP TABLE IF EXISTS schema_migrations`, `DROP TABLE kml_routes`, `DROP TABLE tenant_secrets`, `ALTER TABLE acs_endpoints DROP COLUMN auth_required`} {
 		if _, err := s.ExecWrite(ctx, q); err != nil {
 			t.Fatal(err)
 		}
@@ -69,7 +69,7 @@ func TestMigrateLegacyDBWithDataAndPartial002(t *testing.T) {
 	if err := s.Reader.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='kml_routes'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("kml_routes not restored n=%d err=%v", n, err)
 	}
-	if got := versions(t, s); len(got) != 3 {
+	if got := versions(t, s); len(got) != 4 {
 		t.Fatalf("versions=%v", got)
 	}
 }
@@ -120,7 +120,7 @@ func TestMigrateFailureRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
-	bad := migration{version: 4, name: "004_bad.sql", sql: "CREATE TABLE half_done (id TEXT); INSERT INTO missing_table VALUES (1);", checksum: checksumSQL("x")}
+	bad := migration{version: 5, name: "005_bad.sql", sql: "CREATE TABLE half_done (id TEXT); INSERT INTO missing_table VALUES (1);", checksum: checksumSQL("x")}
 	if err := s.migrateWith([]migration{bad}); err == nil {
 		t.Fatal("expected migration failure")
 	}
@@ -128,7 +128,7 @@ func TestMigrateFailureRollsBack(t *testing.T) {
 	if err := s.Reader.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE name='half_done'`).Scan(&n); err != nil || n != 0 {
 		t.Fatalf("half_done exists n=%d err=%v", n, err)
 	}
-	if got := versions(t, s); len(got) != 3 {
+	if got := versions(t, s); len(got) != 4 {
 		t.Fatalf("versions=%v", got)
 	}
 }
@@ -141,6 +141,7 @@ func TestMigrationChecksumsLocked(t *testing.T) {
 	want := map[int]string{
 		1: "c0ac134c02b6413a3bb05a17d2a1f6101bf1cbb88e0b40e8413c6a8b0060ad3c",
 		2: "3c4f4bd8be5b34da9898142afbb10c06b7793822e1fdbf4dfa536058154b0269",
+		3: "4fa59c1af1e1c226adc7855335687320c8800047985e1ea71b7133f2a56aafa4",
 	}
 	for _, m := range migs {
 		if w, ok := want[m.version]; ok && m.checksum != w {

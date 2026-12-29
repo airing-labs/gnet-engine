@@ -31,7 +31,7 @@ func setupBillingFixture(t *testing.T, h http.Handler, tok string) (custID strin
 	_ = json.Unmarshal(rPlan.Body.Bytes(), &plan)
 
 	rRtr := do(http.MethodPost, "/api/v1/routers", map[string]any{
-		"name": "CCR-1", "host": "192.0.2.20", "username": "valreta", "secret_ref": "ENV_RTR",
+		"name": "CCR-1", "host": "192.0.2.20", "username": "valreta", "secret": "router-pass-1",
 	})
 	if rRtr.Code != http.StatusCreated {
 		t.Fatalf("create router: %d %s", rRtr.Code, rRtr.Body.String())
