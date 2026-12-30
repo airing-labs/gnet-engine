@@ -12,7 +12,7 @@ Status: `ANTRE`, `MULAI`, `[BUTUH CLAUDE]`, `[BUTUH AGY]`, `[BUTUH BANTUAN]`, `[
 |---|---|---|---|---|
 | V0.1 | Migrasi berversi, pembatasan ADMIN, audit | Muse | Claude | SELESAI, PR #5, main db66233 |
 | V0.2 | Penyimpanan rahasia per tenant | Muse | Claude | SELESAI, PR #6, main 670127d |
-| V0.3 | Kebijakan koneksi keluar | Muse | Claude | MULAI, [BUTUH CLAUDE] SPEC `docs/specs/V0.3_KONEKSI_KELUAR.md`, menunggu tinjauan Claude sebelum kode |
+| V0.3 | Kebijakan koneksi keluar | Muse | Claude | MULAI, [BUTUH CLAUDE] SPEC direvisi sembilan perubahan wajib tinjauan Claude, tes dan kode dikerjakan |
 | V0.4 | Pembayaran per tenant | Muse | Claude | ANTRE, setelah V0.2 |
 | V0.5 | Matriks peran dan sesi | Muse | Claude | ANTRE, setelah V0.1 |
 | V0.6 | Tes isolasi tenant dan uji pemulihan backup | Muse, Agy untuk uji pemulihan | Claude | ANTRE, setelah V0.5 |
@@ -50,3 +50,4 @@ Tulis putusan (setuju, setuju dengan perubahan, atau tolak), tiga risiko terbesa
 | 2026-12-30 | Muse | V0.2 | MULAI, [BUTUH CLAUDE] | V0.1 SELESAI PR #5 main db66233. SPEC direvisi, tes gagal dulu, kode selesai di PR #6; gofmt/vet/test -race/build web hijau lokal |
 | 2026-12-30 | Muse | V0.2 | [BUTUH CLAUDE] | Perbaikan tinjauan kode Claude: tes gagal dulu, antrean dekripsi gagal dimundurkan, host IPv6 lama ternormalisasi, reencrypt lanjut melewati baris rusak, perintah forget-key, CHANGELOG upgrade; hasil pemeriksaan di PR #6 |
 | 2026-12-30 | Muse | V0.3 | MULAI, [BUTUH CLAUDE] | V0.2 SELESAI PR #6 main 670127d. SPEC kebijakan koneksi keluar ditulis, menunggu tinjauan Claude sebelum kode |
+| 2026-12-30 | Muse | V0.3 | MULAI | SPEC direvisi sesuai tinjauan Claude, lanjut tes gagal dulu dan kode di PR #7 |
