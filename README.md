@@ -17,6 +17,7 @@
 - **TR-069 & OLT Read-Only Telemetry**:
   - **GenieACS NBI Bridge**: Singleflight request coalescing, TTL caching, and circuit breaker for CPE optical power, SSID, and online status.
   - **FiberDoctor OLT Diagnostics**: Strictly read-only OLT health capture and PON blast-radius triage (`GPON_DROPCORE_FAULT`, `GPON_ODC_DEGRADATION`, `FIBER_CUT_ABSOLUTE`) via [`airing-labs/fiberdoctor`](https://github.com/airing-labs/fiberdoctor), plus correlated CPE + OLT optical diagnosis.
+- **Per-Tenant Device Secrets (V0.2)**: Router, OLT, and GenieACS credentials are entered write-only by each tenant's ADMIN (UI/API), stored AES-256-GCM-encrypted in the database, and bound to one tenant, device, purpose, and device address. Values are never returned by the API, logged, or audited; changing a device address marks its credential `perlu_diisi` until re-entered. See [SPEC V0.2](docs/specs/V0.2_RAHASIA.md).
 - **OSP Fiber Route & Link Budget**: Streaming KML/KMZ parser (`<= 5 MB` limit) and optical link-budget calculator for 1310nm / 1490nm / 1550nm wavelengths.
 
 ## Architecture Overview
@@ -59,6 +60,16 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o valreta ./cmd/valreta
 ### Deployment
 
 A hardened systemd unit template (with `NoNewPrivileges=true`, `ProtectSystem=strict`, and conservative CPU/memory limits) is provided at [`deploy/valreta.service`](deploy/valreta.service).
+
+Configuration examples live in [`deploy/env.example`](deploy/env.example) (application process) and [`deploy/litestream.env.example`](deploy/litestream.env.example) (Litestream backup process). Keep the two environment files separate: the application never holds backup-storage credentials, and the backup process never holds application secrets or the keyring.
+
+#### Device secret keyring
+
+The operator supplies the master keyring through `VALRETA_SECRET_KEYS`: a comma-separated list of base64-encoded 32-byte keys (`openssl rand -base64 32`). The first key encrypts new and rotated device secrets; every listed key can decrypt. Production refuses to start with an empty, malformed, duplicated, or example keyring — there is no default key. In development an empty keyring is replaced by a random per-process key, so device secrets do not survive a restart.
+
+**Back up the keyring before upgrading, separately from database backups.** A database backup without its keyring cannot recover any device credential (each one would have to be re-entered by the tenant ADMIN), and storing the keyring backup next to the database backup defeats the encryption. To rotate keys: prepend the new key, keep the old key after it, restart, run `valreta secret reencrypt`, and remove the old key only after reencrypt finishes and older database backups have expired.
+
+Upgrading from V0.1: back up the database and keyring first. Existing devices that require authentication start as `perlu_diisi`; their ADMIN re-enters each credential through the UI/API (there is no automatic migration of old values, and the legacy `secret_ref` API field is rejected). Rollback means restoring the pre-upgrade binary together with the pre-migration database backup.
 
 ## AiRing Labs Suite
 

@@ -74,7 +74,9 @@ func TestV01AuditWrittenAndSurvivesDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE tenant_id='t_example'`).Scan(&n); err != nil || n != 1 {
+	// V0.2: creating a router writes router.created + secret.created in one
+	// transaction; both audit rows survive tenant deletion.
+	if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE tenant_id='t_example'`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("audit after tenant delete n=%d err=%v", n, err)
 	}
 }

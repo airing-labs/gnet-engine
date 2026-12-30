@@ -147,7 +147,7 @@ func TestV02WorkerHeldDoesNotBlockOtherTenant(t *testing.T) {
 func TestV02WorkerStaleJobsDone(t *testing.T) {
 	f := newWorkerFixture(t)
 	f.seed(t, "t1", "r1", "c1", "j1", "ISOLATE", "ACTIVE", "pass-1", 1)
-	f.seed(t, "t1", "r1", "c2", "j2", "UNISOLATE", "ISOLATED", "", 1)
+	f.seed(t, "t1", "r2", "c2", "j2", "UNISOLATE", "ISOLATED", "", 1)
 	_ = f.runner.ProcessProvisioningOnce(context.Background())
 	if len(f.prov.called) != 0 {
 		t.Fatalf("pekerjaan usang tidak boleh membuka koneksi: %v", f.prov.called)

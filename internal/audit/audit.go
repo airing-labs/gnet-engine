@@ -33,6 +33,11 @@ var allowedDetail = map[string][]string{
 	"cpe.reboot.requested": {"customer_id"},
 	"cpe.reboot.succeeded": {"customer_id"},
 	"cpe.reboot.failed":    {"customer_id"},
+	// Secret audit detail is allowlisted to non-sensitive metadata only:
+	// never the value, ciphertext, or nonce.
+	"secret.created":     {"purpose", "target_id", "key_id"},
+	"secret.rotated":     {"purpose", "target_id", "key_id"},
+	"secret.reencrypted": {"purpose", "target_id", "key_id"},
 }
 
 // Record inserts one audit row inside tx. It never commits on its own.

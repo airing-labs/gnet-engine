@@ -2,38 +2,48 @@ package worker
 
 import (
 	"context"
+	"errors"
 	"log/slog"
-	"os"
-	"strings"
 	"time"
 
 	"github.com/airing-labs/valreta/internal/db"
 	"github.com/airing-labs/valreta/internal/mikrotik"
 	"github.com/airing-labs/valreta/internal/notify"
+	"github.com/airing-labs/valreta/internal/secret"
 )
 
 // Runner executes background provisioning and notification outbox loops.
+// Router credentials come only from tenant_secrets via Keyring; a nil
+// keyring holds every provisioning job instead of sending an empty or
+// environment-resolved password.
 type Runner struct {
-	Store          *db.Store
-	Provisioner    mikrotik.Provisioner
-	Notifier       notify.Sender
-	Logger         *slog.Logger
-	Interval       time.Duration
-	MaxAttempts    int
-	SecretResolver func(ref string) string
+	Store       *db.Store
+	Provisioner mikrotik.Provisioner
+	Notifier    notify.Sender
+	Logger      *slog.Logger
+	Interval    time.Duration
+	MaxAttempts int
+	Keyring     *secret.Keyring
 }
 
-// NewRunner creates an outbox worker Runner with safe defaults.
-func NewRunner(store *db.Store, prov mikrotik.Provisioner, notifier notify.Sender, logger *slog.Logger) *Runner {
+// NewRunnerWithKeyring creates an outbox worker Runner with safe defaults.
+func NewRunnerWithKeyring(store *db.Store, prov mikrotik.Provisioner, notifier notify.Sender, logger *slog.Logger, keyring *secret.Keyring) *Runner {
 	return &Runner{
-		Store:          store,
-		Provisioner:    prov,
-		Notifier:       notifier,
-		Logger:         logger,
-		Interval:       5 * time.Second,
-		MaxAttempts:    5,
-		SecretResolver: os.Getenv,
+		Store:       store,
+		Provisioner: prov,
+		Notifier:    notifier,
+		Logger:      logger,
+		Interval:    5 * time.Second,
+		MaxAttempts: 5,
+		Keyring:     keyring,
 	}
+}
+
+func (r *Runner) logger() *slog.Logger {
+	if r.Logger != nil {
+		return r.Logger
+	}
+	return slog.Default()
 }
 
 // Start runs ticker loops until ctx is canceled.
@@ -57,38 +67,71 @@ func (r *Runner) Start(ctx context.Context) {
 }
 
 type provJobRow struct {
-	ID            string
-	Action        string
-	Attempts      int
-	PPPoEUser     string
-	NormalProfile string
-	IsolirProfile string
-	RouterID      string
-	Host          string
-	APIPort       int
-	Username      string
-	SecretRef     string
+	ID             string
+	TenantID       string
+	Action         string
+	Attempts       int
+	CustomerStatus string
+	PPPoEUser      string
+	NormalProfile  string
+	IsolirProfile  string
+	RouterID       string
+	Host           string
+	APIPort        int
+	Username       string
+}
+
+// stale reports whether the customer status no longer matches the job:
+// ISOLATE only runs for ISOLATED, UNISOLATE only for ACTIVE.
+func (j provJobRow) stale() bool {
+	return (j.Action == "ISOLATE" && j.CustomerStatus != "ISOLATED") ||
+		(j.Action == "UNISOLATE" && j.CustomerStatus != "ACTIVE")
 }
 
 // ProcessProvisioningOnce executes up to 10 due PENDING provisioning jobs.
+// Held jobs are filtered in SQL so they do not consume the fetch quota:
+// inactive router, missing secret, or bound_address that no longer matches
+// the router address. Stale jobs pass the filter regardless of secret
+// readiness and are marked DONE without opening a connection. A decrypt
+// failure holds the job PENDING (attempts untouched, no connection) and
+// logs secret.decrypt_failed; it is not an audit event.
 func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 	if r.Provisioner == nil {
 		return 0
 	}
 	nowStr := time.Now().UTC().Format(time.RFC3339)
+	// Normalized bound address of the router's current host:port, matching
+	// secret.NormalizeHostPort: lowercased, trimmed, no trailing dot,
+	// IPv6 bracketed.
+	boundExpr := `(CASE
+		WHEN substr(trim(rt.host), 1, 1) = '[' AND substr(trim(rt.host), -1) = ']'
+			THEN lower(trim(rt.host)) || ':' || rt.api_port
+		WHEN instr(trim(rt.host), ':') > 0
+			THEN '[' || lower(trim(rt.host)) || ']:' || rt.api_port
+		ELSE rtrim(lower(trim(rt.host)), '.') || ':' || rt.api_port
+	END)`
 	rows, err := r.Store.Reader.QueryContext(ctx, `
-		SELECT j.id, j.action, j.attempts, c.pppoe_username, p.mikrotik_profile, p.isolir_profile,
-		       rt.id, rt.host, rt.api_port, rt.username, rt.secret_ref
+		SELECT j.id, j.tenant_id, j.action, j.attempts, c.status, c.pppoe_username,
+		       p.mikrotik_profile, p.isolir_profile,
+		       rt.id, rt.host, rt.api_port, rt.username
 		FROM provisioning_jobs j
 		JOIN customers c ON c.id = j.customer_id
 		JOIN plans p ON p.id = c.plan_id
 		JOIN routers rt ON rt.id = j.router_id
+		LEFT JOIN tenant_secrets ts
+		       ON ts.tenant_id = j.tenant_id AND ts.purpose = 'router'
+		      AND ts.target_id = rt.id AND ts.bound_address = `+boundExpr+`
 		WHERE j.status = 'PENDING' AND j.next_run_at <= ?
+		  AND (
+		    (j.action = 'ISOLATE' AND c.status <> 'ISOLATED')
+		    OR (j.action = 'UNISOLATE' AND c.status <> 'ACTIVE')
+		    OR (rt.is_active = 1 AND ts.id IS NOT NULL)
+		  )
 		ORDER BY j.created_at ASC
 		LIMIT 10
 	`, nowStr)
 	if err != nil {
-		r.Logger.Error("query provisioning jobs failed", "err", err)
+		r.logger().Error("query provisioning jobs failed", "err", err)
 		return 0
 	}
 	defer rows.Close()
@@ -96,8 +139,9 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 	var jobs []provJobRow
 	for rows.Next() {
 		var j provJobRow
-		if err := rows.Scan(&j.ID, &j.Action, &j.Attempts, &j.PPPoEUser, &j.NormalProfile, &j.IsolirProfile,
-			&j.RouterID, &j.Host, &j.APIPort, &j.Username, &j.SecretRef); err != nil {
+		if err := rows.Scan(&j.ID, &j.TenantID, &j.Action, &j.Attempts, &j.CustomerStatus,
+			&j.PPPoEUser, &j.NormalProfile, &j.IsolirProfile,
+			&j.RouterID, &j.Host, &j.APIPort, &j.Username); err != nil {
 			continue
 		}
 		jobs = append(jobs, j)
@@ -106,16 +150,36 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 
 	processed := 0
 	for _, j := range jobs {
-		secret := ""
-		if r.SecretResolver != nil {
-			secret = r.SecretResolver(j.SecretRef)
+		now := time.Now().UTC()
+		if j.stale() {
+			_, _ = r.Store.ExecWrite(ctx, `
+				UPDATE provisioning_jobs SET status = 'DONE', last_error = '', updated_at = ? WHERE id = ?
+			`, now.Format(time.RFC3339), j.ID)
+			processed++
+			continue
+		}
+
+		bound, hostNorm, err := secret.NormalizeHostPort(j.Host, j.APIPort)
+		if err != nil {
+			// Address cannot be normalized: hold without consuming attempts.
+			r.logger().Warn("secret.needs_secret", "job_id", j.ID, "tenant_id", j.TenantID, "router_id", j.RouterID)
+			continue
+		}
+		password, _, err := secret.Resolve(ctx, r.Store.Reader, r.Keyring, j.TenantID, secret.PurposeRouter, j.RouterID, bound)
+		if err != nil {
+			if errors.Is(err, secret.ErrDecryptFailed) || errors.Is(err, secret.ErrKeyMissing) {
+				r.logger().Warn("secret.decrypt_failed", "job_id", j.ID, "tenant_id", j.TenantID, "router_id", j.RouterID)
+			}
+			// Held: stays PENDING, attempts and next_run_at untouched,
+			// no connection, never an empty password.
+			continue
 		}
 		target := mikrotik.RouterTarget{
 			ID:       j.RouterID,
-			Host:     j.Host,
+			Host:     hostNorm,
 			APIPort:  j.APIPort,
 			Username: j.Username,
-			Password: secret,
+			Password: password,
 		}
 
 		var execErr error
@@ -125,7 +189,6 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 			execErr = r.Provisioner.Unisolate(ctx, target, j.PPPoEUser, j.NormalProfile)
 		}
 
-		now := time.Now().UTC()
 		if execErr == nil {
 			_, _ = r.Store.ExecWrite(ctx, `
 				UPDATE provisioning_jobs SET status = 'DONE', last_error = '', updated_at = ? WHERE id = ?
@@ -141,7 +204,7 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 				UPDATE provisioning_jobs
 				SET status = ?, attempts = ?, last_error = ?, next_run_at = ?, updated_at = ?
 				WHERE id = ?
-			`, status, nextAttempt, sanitizeErr(execErr, secret), now.Add(backoff).Format(time.RFC3339), now.Format(time.RFC3339), j.ID)
+			`, status, nextAttempt, sanitizeErr(execErr, password), now.Add(backoff).Format(time.RFC3339), now.Format(time.RFC3339), j.ID)
 		}
 		processed++
 	}
@@ -169,7 +232,7 @@ func (r *Runner) ProcessNotificationsOnce(ctx context.Context) int {
 		LIMIT 10
 	`, nowStr)
 	if err != nil {
-		r.Logger.Error("query notification jobs failed", "err", err)
+		r.logger().Error("query notification jobs failed", "err", err)
 		return 0
 	}
 	defer rows.Close()
@@ -224,11 +287,10 @@ func (r *Runner) maxAttempts() int {
 	return r.MaxAttempts
 }
 
-func sanitizeErr(err error, secret string) string {
-	msg := err.Error()
-	if secret != "" {
-		msg = strings.ReplaceAll(msg, secret, "[REDACTED]")
-	}
+// sanitizeErr redacts the secret in plain, base64, and URL-encoded forms
+// before an error is stored, then truncates.
+func sanitizeErr(err error, secretValue string) string {
+	msg := secret.Redact(err.Error(), secretValue)
 	if len(msg) > 240 {
 		return msg[:240]
 	}
