@@ -13,26 +13,30 @@ import (
 	"github.com/airing-labs/valreta/internal/auth"
 	"github.com/airing-labs/valreta/internal/genieacs"
 	"github.com/airing-labs/valreta/internal/olt"
+	"github.com/airing-labs/valreta/internal/secret"
 )
 
 type oltDeviceDTO struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Vendor    string `json:"vendor"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Username  string `json:"username"`
-	IsActive  bool   `json:"is_active"`
-	CreatedAt string `json:"created_at"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Vendor          string `json:"vendor"`
+	Host            string `json:"host"`
+	Port            int    `json:"port"`
+	Username        string `json:"username"`
+	IsActive        bool   `json:"is_active"`
+	SecretStatus    string `json:"secret_status"`
+	SecretRotatedAt string `json:"secret_rotated_at"`
+	CreatedAt       string `json:"created_at"`
 }
 
 type createOLTReq struct {
-	Name      string `json:"name"`
-	Vendor    string `json:"vendor"`
-	Host      string `json:"host"`
-	Port      int    `json:"port"`
-	Username  string `json:"username"`
-	SecretRef string `json:"secret_ref"`
+	Name      string  `json:"name"`
+	Vendor    string  `json:"vendor"`
+	Host      string  `json:"host"`
+	Port      int     `json:"port"`
+	Username  string  `json:"username"`
+	Secret    *string `json:"secret"`
+	SecretRef *string `json:"secret_ref"`
 }
 
 func (s *Server) handleListOLTs(w http.ResponseWriter, r *http.Request) {
@@ -47,18 +51,23 @@ func (s *Server) handleListOLTs(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "query olts failed")
 		return
 	}
-	defer rows.Close()
-
 	out := make([]oltDeviceDTO, 0)
 	for rows.Next() {
 		var o oltDeviceDTO
 		var active int
 		if err := rows.Scan(&o.ID, &o.Name, &o.Vendor, &o.Host, &o.Port, &o.Username, &active, &o.CreatedAt); err != nil {
+			rows.Close()
 			writeError(w, http.StatusInternalServerError, "scan olt failed")
 			return
 		}
 		o.IsActive = active == 1
 		out = append(out, o)
+	}
+	rows.Close()
+	for i := range out {
+		bound, _, boundErr := secret.NormalizeHostPort(out[i].Host, out[i].Port)
+		out[i].SecretStatus, out[i].SecretRotatedAt = s.secretStatusFor(
+			r.Context(), claims.TenantID, secret.PurposeOLT, out[i].ID, bound, boundErr, true)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
@@ -70,11 +79,12 @@ func (s *Server) handleCreateOLT(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if rejectSecretRef(w, req.SecretRef) {
+		return
+	}
 	req.Name = strings.TrimSpace(req.Name)
 	req.Vendor = strings.ToUpper(strings.TrimSpace(req.Vendor))
-	req.Host = strings.TrimSpace(req.Host)
 	req.Username = strings.TrimSpace(req.Username)
-	req.SecretRef = strings.TrimSpace(req.SecretRef)
 	if req.Port == 0 {
 		req.Port = 23
 	}
@@ -82,21 +92,38 @@ func (s *Server) handleCreateOLT(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "vendor must be ZTE_C320 or CDATA")
 		return
 	}
-	if req.Name == "" || req.Host == "" || req.Username == "" || req.SecretRef == "" || req.Port < 1 || req.Port > 65535 {
-		writeError(w, http.StatusBadRequest, "name, vendor, host, port, username, and secret_ref are required")
+	if req.Name == "" || req.Username == "" || req.Secret == nil {
+		writeError(w, http.StatusBadRequest, "name, vendor, host, port, username, and secret are required")
+		return
+	}
+	if err := secret.ValidateValue(*req.Secret); err != nil {
+		writeError(w, http.StatusBadRequest, "secret tidak sah: 1-1024 byte tanpa karakter kontrol")
+		return
+	}
+	bound, hostNorm, err := secret.NormalizeHostPort(req.Host, req.Port)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "host atau port tidak sah")
+		return
+	}
+	if s.keyringFor() == nil {
+		writeError(w, http.StatusServiceUnavailable, "secret keyring belum dikonfigurasi di server")
 		return
 	}
 
 	id := auth.NewID("olt")
 	now := time.Now().UTC().Format(time.RFC3339)
-	err := s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
+	err = s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO olt_devices (id, tenant_id, name, vendor, host, port, username, secret_ref, is_active, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-	`, id, claims.TenantID, req.Name, req.Vendor, req.Host, req.Port, req.Username, req.SecretRef, now); err != nil {
+		VALUES (?, ?, ?, ?, ?, ?, ?, '', 1, ?)
+	`, id, claims.TenantID, req.Name, req.Vendor, hostNorm, req.Port, req.Username, now); err != nil {
 			return err
 		}
-		return audit.Record(r.Context(), tx, auditEntry(r, "olt.created", "olt", id, map[string]any{"name": req.Name, "vendor": req.Vendor}))
+		if err := audit.Record(r.Context(), tx, auditEntry(r, "olt.created", "olt", id, map[string]any{"name": req.Name, "vendor": req.Vendor})); err != nil {
+			return err
+		}
+		_, err := s.putSecretTx(r.Context(), tx, r, "olt", secret.PurposeOLT, id, bound, *req.Secret, now)
+		return err
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "create olt failed")
@@ -104,14 +131,15 @@ func (s *Server) handleCreateOLT(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusCreated, oltDeviceDTO{
-		ID:        id,
-		Name:      req.Name,
-		Vendor:    req.Vendor,
-		Host:      req.Host,
-		Port:      req.Port,
-		Username:  req.Username,
-		IsActive:  true,
-		CreatedAt: now,
+		ID:           id,
+		Name:         req.Name,
+		Vendor:       req.Vendor,
+		Host:         hostNorm,
+		Port:         req.Port,
+		Username:     req.Username,
+		IsActive:     true,
+		SecretStatus: secret.StatusTerisi,
+		CreatedAt:    now,
 	})
 }
 
@@ -124,13 +152,12 @@ func (s *Server) handleOLTTriage(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var target olt.Target
-	var secretRef string
 	var isActive int
 	err := s.store.Reader.QueryRowContext(r.Context(), `
-		SELECT id, name, vendor, host, port, username, secret_ref, is_active
+		SELECT id, name, vendor, host, port, username, is_active
 		FROM olt_devices
 		WHERE id = ? AND tenant_id = ?
-	`, oltID, claims.TenantID).Scan(&target.ID, &target.Name, &target.Vendor, &target.Host, &target.Port, &target.Username, &secretRef, &isActive)
+	`, oltID, claims.TenantID).Scan(&target.ID, &target.Name, &target.Vendor, &target.Host, &target.Port, &target.Username, &isActive)
 	if err == sql.ErrNoRows {
 		writeError(w, http.StatusNotFound, "olt not found")
 		return
@@ -143,9 +170,22 @@ func (s *Server) handleOLTTriage(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnprocessableEntity, "olt device is inactive")
 		return
 	}
-	if secretRef != "" && s.secretResolver != nil {
-		target.Password = s.secretResolver(secretRef)
+	bound, hostNorm, boundErr := secret.NormalizeHostPort(target.Host, target.Port)
+	if boundErr != nil {
+		writeError(w, http.StatusUnprocessableEntity, "needs_secret: alamat OLT tidak sah; ADMIN harus memperbaiki alamat dan mengisi ulang kredensial")
+		return
 	}
+	target.Host = hostNorm
+	password, _, err := s.resolveSecret(r.Context(), claims.TenantID, secret.PurposeOLT, target.ID, bound)
+	if errors.Is(err, errNeedsSecretHTTP) {
+		writeError(w, http.StatusUnprocessableEntity, "needs_secret: kredensial OLT belum diisi atau alamat berubah; ADMIN harus mengisi ulang kredensial")
+		return
+	}
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "lookup olt secret failed")
+		return
+	}
+	target.Password = password
 
 	summary, onus, err := s.oltReader.CaptureSummaryAndONUs(r.Context(), target)
 	if err != nil {
@@ -200,19 +240,15 @@ func (s *Server) handleCustomerOptical(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// 1. CPE telemetry from GenieACS (best-effort, non-blocking across sources).
+	// A source whose credential is not ready reports needs_secret and is
+	// never contacted; the other source is still read.
 	cpeState := opticalSourceState{Status: "not_configured"}
 	var cpeBucket string
-	var ep genieacs.Endpoint
-	var acsSecretRef string
-	acsErr := s.store.Reader.QueryRowContext(r.Context(), `
-		SELECT id, base_url, secret_ref FROM acs_endpoints
-		WHERE tenant_id = ? AND is_active = 1
-		ORDER BY created_at DESC LIMIT 1
-	`, claims.TenantID).Scan(&ep.ID, &ep.BaseURL, &acsSecretRef)
-	if acsErr == nil {
-		if acsSecretRef != "" && s.secretResolver != nil {
-			ep.Secret = s.secretResolver(acsSecretRef)
-		}
+	ep, acsErr := s.resolveACSEndpoint(r.Context(), claims.TenantID)
+	switch {
+	case errors.Is(acsErr, errNeedsSecretHTTP):
+		cpeState.Status = "needs_secret"
+	case acsErr == nil:
 		st, gErr := s.genie.GetCPEByPPPoE(r.Context(), ep, pppoeUser)
 		switch {
 		case gErr == nil:
@@ -233,20 +269,17 @@ func (s *Server) handleCustomerOptical(w http.ResponseWriter, r *http.Request) {
 	oltState := opticalSourceState{Status: "not_configured"}
 	var oltBucket string
 	rows, qErr := s.store.Reader.QueryContext(r.Context(), `
-		SELECT id, name, vendor, host, port, username, secret_ref
+		SELECT id, name, vendor, host, port, username
 		FROM olt_devices
 		WHERE tenant_id = ? AND is_active = 1
 		ORDER BY created_at DESC LIMIT 5
 	`, claims.TenantID)
 	if qErr == nil {
 		var targets []olt.Target
+		needsSecret := false
 		for rows.Next() {
 			var t olt.Target
-			var secRef string
-			if scanErr := rows.Scan(&t.ID, &t.Name, &t.Vendor, &t.Host, &t.Port, &t.Username, &secRef); scanErr == nil {
-				if secRef != "" && s.secretResolver != nil {
-					t.Password = s.secretResolver(secRef)
-				}
+			if scanErr := rows.Scan(&t.ID, &t.Name, &t.Vendor, &t.Host, &t.Port, &t.Username); scanErr == nil {
 				targets = append(targets, t)
 			}
 		}
@@ -256,6 +289,18 @@ func (s *Server) handleCustomerOptical(w http.ResponseWriter, r *http.Request) {
 			oltState.Status = "not_found"
 			anyErr := false
 			for _, t := range targets {
+				bound, hostNorm, boundErr := secret.NormalizeHostPort(t.Host, t.Port)
+				if boundErr != nil {
+					needsSecret = true
+					continue
+				}
+				t.Host = hostNorm
+				password, _, secErr := s.resolveSecret(r.Context(), claims.TenantID, secret.PurposeOLT, t.ID, bound)
+				if secErr != nil {
+					needsSecret = true
+					continue
+				}
+				t.Password = password
 				_, onus, capErr := s.oltReader.CaptureSummaryAndONUs(r.Context(), t)
 				if capErr != nil {
 					anyErr = true
@@ -281,7 +326,9 @@ func (s *Server) handleCustomerOptical(w http.ResponseWriter, r *http.Request) {
 					break
 				}
 			}
-			if oltState.Status == "not_found" && anyErr {
+			if oltState.Status == "not_found" && needsSecret {
+				oltState.Status = "needs_secret"
+			} else if oltState.Status == "not_found" && anyErr {
 				oltState.Status = "unavailable"
 			}
 		}

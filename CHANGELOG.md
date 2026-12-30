@@ -6,6 +6,11 @@ All notable changes to this project will be documented in this file.
 
 ### Upgrade notes
 - Back up the database before upgrading. V0.1 adds versioned migrations (`schema_migrations`) and an append-only `audit_logs` table; there is no automatic downgrade.
+- V0.2 device secrets: `VALRETA_SECRET_KEYS` is required in production (comma-separated base64 32-byte keys, active key first). Back the keyring up separately from the database; losing it means stored device credentials cannot be recovered and must be forgotten with `valreta secret forget-key <key_id>` and refilled.
+- `VALRETA_JWT_SECRET` must be at least 32 characters and integration tokens at least 16; empty, short, or example values are refused at startup.
+- Device credentials are refilled by each tenant's ADMIN through the write-only secret field; the legacy `secret_ref` field is rejected with 400. Remove the old per-device password variables from the environment.
+- Litestream credentials move to their own environment file (see `deploy/litestream.env.example`), separate from the application environment; rotate them after moving.
+- Rollback is only through the pre-upgrade database backup together with the old binary; never run the old binary on the migrated database.
 - `OPERATOR` accounts lose access to ADMIN-only endpoints: creating routers, OLTs, ACS endpoints, and plans, rebooting CPE, and issuing credit notes.
 
 ### Changed

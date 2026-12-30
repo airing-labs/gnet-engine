@@ -7,11 +7,14 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/airing-labs/valreta/internal/circuit"
+	"github.com/airing-labs/valreta/internal/secret"
 )
 
 // ErrCircuitOpen is returned immediately when a router's circuit breaker is open.
@@ -93,10 +96,13 @@ type rosRecord struct {
 }
 
 func (c *Client) execute(ctx context.Context, target RouterTarget, pppoeUser, profile string, ensureEnabled bool) error {
-	base := fmt.Sprintf("%s://%s:%d/rest", c.Scheme, target.Host, target.APIPort)
-	if target.APIPort <= 0 {
-		base = fmt.Sprintf("%s://%s/rest", c.Scheme, target.Host)
+	host := target.Host
+	if target.APIPort > 0 {
+		host = net.JoinHostPort(host, fmt.Sprint(target.APIPort))
+	} else if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") {
+		host = "[" + host + "]"
 	}
+	base := fmt.Sprintf("%s://%s/rest", c.Scheme, host)
 
 	var secrets []rosRecord
 	secretQuery := fmt.Sprintf("%s/ppp/secret?name=%s", base, url.QueryEscape(pppoeUser))
@@ -145,7 +151,7 @@ func (c *Client) doJSON(ctx context.Context, method, rawURL string, target Route
 
 	req, err := http.NewRequestWithContext(ctx, method, rawURL, bodyReader)
 	if err != nil {
-		return err
+		return errors.New(secret.Redact(err.Error(), target.Password))
 	}
 	req.SetBasicAuth(target.Username, target.Password)
 	if reqBody != nil {
@@ -154,13 +160,15 @@ func (c *Client) doJSON(ctx context.Context, method, rawURL string, target Route
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return err
+		return errors.New(secret.Redact(err.Error(), target.Password))
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("routeros %s status %d: %s", method, resp.StatusCode, string(msg))
+		// The device response body is never stored or returned: it may
+		// echo credentials. Only method and status code are reported.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("routeros %s status %d", method, resp.StatusCode)
 	}
 
 	if dst != nil {

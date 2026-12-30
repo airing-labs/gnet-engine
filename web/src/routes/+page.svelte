@@ -36,9 +36,10 @@
 	};
 
 	type Plan = { id: string; name: string; dpp_amount: number; mikrotik_profile: string; isolir_profile: string };
-	type Router = { id: string; name: string; host: string; api_port: number; username: string; is_active: boolean };
-	type ACSEndpoint = { id: string; name: string; base_url: string; is_active: boolean };
-	type OLTDevice = { id: string; name: string; vendor: string; host: string; port: number; username: string };
+	type SecretStatus = 'terisi' | 'perlu_diisi' | 'tidak_perlu';
+	type Router = { id: string; name: string; host: string; api_port: number; username: string; is_active: boolean; secret_status: SecretStatus; secret_rotated_at: string };
+	type ACSEndpoint = { id: string; name: string; base_url: string; auth_required: boolean; is_active: boolean; secret_status: SecretStatus; secret_rotated_at: string };
+	type OLTDevice = { id: string; name: string; vendor: string; host: string; port: number; username: string; secret_status: SecretStatus; secret_rotated_at: string };
 	type KMLRoute = { id: string; name: string; wavelength_nm: number; distance_km: number; total_loss_db: number; created_at: string };
 
 	let token = $state('');
@@ -66,9 +67,12 @@
 	// Forms
 	let custForm = $state({ code: '', full_name: '', phone_e164: '', pppoe_username: '', router_id: '', plan_id: '', due_day: 10 });
 	let planForm = $state({ name: '', dpp_amount: 150000, mikrotik_profile: '20M', isolir_profile: 'ISOLIR' });
-	let routerForm = $state({ name: '', host: '', api_port: 8728, username: 'valreta', secret_ref: 'VALRETA_RTR_MAIN' });
-	let acsForm = $state({ name: '', base_url: '', secret_ref: '' });
-	let oltForm = $state({ name: '', vendor: 'ZTE_C320', host: '', port: 23, username: 'noc', secret_ref: 'VALRETA_OLT_1' });
+	let routerForm = $state({ name: '', host: '', api_port: 8728, username: 'valreta', secret: '' });
+	let acsForm = $state({ name: '', base_url: '', secret: '', no_auth: false });
+	let oltForm = $state({ name: '', vendor: 'ZTE_C320', host: '', port: 23, username: 'noc', secret: '' });
+	// Ganti kredensial perangkat yang sudah ada (sekali tulis, ADMIN).
+	let rotateTarget = $state<{ kind: 'routers' | 'olts' | 'acs/endpoints'; id: string; name: string } | null>(null);
+	let rotateSecret = $state('');
 	let budgetForm = $state({ distance_km: 2.0, wavelength_nm: 1310, splitter_ratio: '1:8' });
 	let kmlFiles = $state<FileList | null>(null);
 	let kmlName = $state('');
@@ -82,6 +86,38 @@
 			void refreshAll();
 		}
 	});
+
+	function secretLabel(status: SecretStatus): string {
+		if (status === 'terisi') return 'Kredensial terisi';
+		if (status === 'perlu_diisi') return 'Kredensial perlu diisi ulang';
+		return 'Tanpa autentikasi';
+	}
+
+	function fmtRotated(v: string): string {
+		if (!v) return '';
+		const d = new Date(v);
+		return Number.isNaN(d.getTime()) ? v : d.toLocaleString('id-ID');
+	}
+
+	async function submitRotate(e: Event) {
+		e.preventDefault();
+		if (!rotateTarget) return;
+		errMsg = '';
+		notice = '';
+		try {
+			await api(`/api/v1/${rotateTarget.kind}/${rotateTarget.id}/secret`, {
+				method: 'PUT',
+				body: JSON.stringify({ secret: rotateSecret })
+			});
+			notice = `Kredensial ${rotateTarget.name} diganti. Nilai lama langsung tidak berlaku.`;
+			rotateTarget = null;
+			await refreshAll();
+		} catch (e) {
+			errMsg = (e as Error).message;
+		} finally {
+			rotateSecret = '';
+		}
+	}
 
 	function fmtIDR(v: number): string {
 		return 'Rp ' + (v || 0).toLocaleString('id-ID');
@@ -180,12 +216,17 @@
 		e.preventDefault();
 		errMsg = '';
 		try {
-			await api('/api/v1/acs/endpoints', { method: 'POST', body: JSON.stringify(acsForm) });
-			acsForm = { name: '', base_url: '', secret_ref: '' };
+			const payload = acsForm.no_auth
+				? { name: acsForm.name, base_url: acsForm.base_url, auth_required: false }
+				: { name: acsForm.name, base_url: acsForm.base_url, secret: acsForm.secret };
+			await api('/api/v1/acs/endpoints', { method: 'POST', body: JSON.stringify(payload) });
+			acsForm = { name: '', base_url: '', secret: '', no_auth: false };
 			notice = 'Endpoint GenieACS ditambahkan.';
 			await refreshAll();
 		} catch (e) {
 			errMsg = (e as Error).message;
+		} finally {
+			acsForm.secret = '';
 		}
 	}
 
@@ -194,11 +235,13 @@
 		errMsg = '';
 		try {
 			await api('/api/v1/olts', { method: 'POST', body: JSON.stringify(oltForm) });
-			oltForm = { name: '', vendor: 'ZTE_C320', host: '', port: 23, username: 'noc', secret_ref: 'VALRETA_OLT_1' };
+			oltForm = { name: '', vendor: 'ZTE_C320', host: '', port: 23, username: 'noc', secret: '' };
 			notice = 'OLT ditambahkan (mode read-only).';
 			await refreshAll();
 		} catch (e) {
 			errMsg = (e as Error).message;
+		} finally {
+			oltForm.secret = '';
 		}
 	}
 
@@ -303,11 +346,13 @@
 		errMsg = '';
 		try {
 			await api('/api/v1/routers', { method: 'POST', body: JSON.stringify(routerForm) });
-			routerForm = { name: '', host: '', api_port: 8728, username: 'valreta', secret_ref: 'VALRETA_RTR_MAIN' };
+			routerForm = { name: '', host: '', api_port: 8728, username: 'valreta', secret: '' };
 			notice = 'Router ditambahkan.';
 			await refreshAll();
 		} catch (e) {
 			errMsg = (e as Error).message;
+		} finally {
+			routerForm.secret = '';
 		}
 	}
 
@@ -322,6 +367,23 @@
 		URL.revokeObjectURL(url);
 	}
 </script>
+
+{#snippet secretLine(status: SecretStatus, rotatedAt: string)}
+	<span class="badge {status === 'terisi' ? 'active' : status === 'perlu_diisi' ? 'unpaid' : ''}">{secretLabel(status)}</span>
+	{#if rotatedAt}<span class="muted">diganti {fmtRotated(rotatedAt)}</span>{/if}
+{/snippet}
+
+{#snippet rotateForm(kind: 'routers' | 'olts' | 'acs/endpoints')}
+	{#if rotateTarget && rotateTarget.kind === kind}
+		<form class="stack inline-form" onsubmit={submitRotate}>
+			<strong>Ganti kredensial {rotateTarget.name}</strong>
+			<input type="password" bind:value={rotateSecret} placeholder="Kredensial baru (sekali tulis)" autocomplete="new-password" required />
+			<div class="muted">Nilai lama langsung tidak berlaku dan tidak pernah ditampilkan lagi.</div>
+			<button class="btn primary">Simpan Kredensial Baru</button>
+			<button type="button" class="btn ghost" onclick={() => { rotateTarget = null; rotateSecret = ''; }}>Batal</button>
+		</form>
+	{/if}
+{/snippet}
 
 <div class="shell">
 	<header class="topbar">
@@ -443,6 +505,9 @@
 						<ul class="list">
 							<li>CPE (GenieACS): <code>{opticalView.cpe?.status}</code> {#if opticalView.cpe?.data} — RX {opticalView.cpe.data.rx_power_dbm ?? '-'} dBm · SSID {opticalView.cpe.data.ssid || '-'}{/if}</li>
 							<li>OLT (FiberDoctor): <code>{opticalView.olt?.status}</code> {#if opticalView.olt?.data} — {opticalView.olt.data.onu_id} ({opticalView.olt.data.bucket}){/if}</li>
+							{#if opticalView.cpe?.status === 'needs_secret' || opticalView.olt?.status === 'needs_secret'}
+								<li class="muted">Sumber berstatus needs_secret belum dihubungi: ADMIN harus mengisi ulang kredensial perangkatnya.</li>
+							{/if}
 						</ul>
 						<button class="btn sm" onclick={() => rebootCPE(opticalView.customer_id)}>Reboot CPE (Admin)</button>
 					{:else}
@@ -451,12 +516,22 @@
 
 					<h3 class="inline-form">GenieACS Endpoints (:7557)</h3>
 					<ul class="list">
-						{#each acsEndpoints as ep}<li><strong>{ep.name}</strong> — <code>{ep.base_url}</code></li>{/each}
+						{#each acsEndpoints as ep}
+							<li>
+								<strong>{ep.name}</strong> — <code>{ep.base_url}</code>
+								{@render secretLine(ep.secret_status, ep.secret_rotated_at)}
+								<button class="btn sm ghost" onclick={() => (rotateTarget = { kind: 'acs/endpoints', id: ep.id, name: ep.name })}>Ganti kredensial</button>
+							</li>
+						{/each}
 					</ul>
+					{@render rotateForm('acs/endpoints')}
 					<form class="stack" onsubmit={createACS}>
 						<input bind:value={acsForm.name} placeholder="Nama ACS (ACS-JKT5)" required />
 						<input bind:value={acsForm.base_url} placeholder="http://192.0.2.10:7557" required />
-						<input bind:value={acsForm.secret_ref} placeholder="Env Var Secret Ref (opsional)" />
+						{#if !acsForm.no_auth}
+							<input type="password" bind:value={acsForm.secret} placeholder="Kredensial ACS user:password (sekali tulis)" autocomplete="new-password" required />
+						{/if}
+						<label class="check"><input type="checkbox" bind:checked={acsForm.no_auth} /> ACS tanpa autentikasi</label>
 						<button class="btn primary">Tambah ACS</button>
 					</form>
 				</div>
@@ -467,10 +542,13 @@
 						{#each olts as o}
 							<li>
 								<strong>{o.name}</strong> ({o.vendor}) — {o.host}:{o.port}
+								{@render secretLine(o.secret_status, o.secret_rotated_at)}
 								<button class="btn sm ghost" onclick={() => runOLTTriage(o.id)}>Triage</button>
+								<button class="btn sm ghost" onclick={() => (rotateTarget = { kind: 'olts', id: o.id, name: o.name })}>Ganti kredensial</button>
 							</li>
 						{/each}
 					</ul>
+					{@render rotateForm('olts')}
 					{#if triageView}
 						<div class="inline-form">
 							<strong>Triage {triageView.olt_name}</strong> (Read-Only: {triageView.read_only})
@@ -489,7 +567,7 @@
 						<input bind:value={oltForm.host} placeholder="Host / IP" required />
 						<input type="number" bind:value={oltForm.port} placeholder="Port (23)" required />
 						<input bind:value={oltForm.username} placeholder="Username Read-Only" required />
-						<input bind:value={oltForm.secret_ref} placeholder="Env Var Secret Ref" required />
+						<input type="password" bind:value={oltForm.secret} placeholder="Password OLT (sekali tulis)" autocomplete="new-password" required />
 						<button class="btn primary">Tambah OLT</button>
 					</form>
 				</div>
@@ -562,14 +640,21 @@
 				<div class="card">
 					<h2>Router MikroTik</h2>
 					<ul class="list">
-						{#each routers as r}<li><strong>{r.name}</strong> — {r.host}:{r.api_port} ({r.username})</li>{/each}
+						{#each routers as r}
+							<li>
+								<strong>{r.name}</strong> — {r.host}:{r.api_port} ({r.username})
+								{@render secretLine(r.secret_status, r.secret_rotated_at)}
+								<button class="btn sm ghost" onclick={() => (rotateTarget = { kind: 'routers', id: r.id, name: r.name })}>Ganti kredensial</button>
+							</li>
+						{/each}
 					</ul>
+					{@render rotateForm('routers')}
 					<form class="stack" onsubmit={createRouter}>
 						<input bind:value={routerForm.name} placeholder="Nama Router (CCR-Core)" required />
 						<input bind:value={routerForm.host} placeholder="Host / IP" required />
 						<input type="number" bind:value={routerForm.api_port} placeholder="Port REST (8728/443)" required />
 						<input bind:value={routerForm.username} placeholder="Username API" required />
-						<input bind:value={routerForm.secret_ref} placeholder="Env Var Secret Ref" required />
+						<input type="password" bind:value={routerForm.secret} placeholder="Password API Router (sekali tulis)" autocomplete="new-password" required />
 						<button class="btn primary">Tambah Router</button>
 					</form>
 				</div>
@@ -596,6 +681,8 @@
 	.card-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
 	.login { max-width: 400px; margin: 40px auto; display: grid; gap: 12px; }
 	label { display: grid; gap: 4px; font-size: 0.85rem; color: #cbd5e1; }
+	label.check { display: flex; align-items: center; gap: 8px; }
+	label.check input { width: auto; min-height: auto; }
 	input, select { background: #0f172a; color: #f8fafc; border: 1px solid #334155; border-radius: 6px; padding: 9px 10px; min-height: 38px; box-sizing: border-box; width: 100%; }
 	.btn { border: 1px solid #334155; background: #334155; color: #f8fafc; border-radius: 6px; padding: 8px 12px; cursor: pointer; min-height: 38px; font-weight: 500; }
 	.btn.primary { background: #10b981; border-color: #10b981; color: #052e16; font-weight: 700; }

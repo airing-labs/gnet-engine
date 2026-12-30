@@ -28,7 +28,7 @@ func seedOperatorWithRole(t *testing.T, h http.Handler, tenantID, email, passwor
 	}
 }
 
-// AT-09 (HTTP API): ACS endpoints without secret_ref leak, tenant isolation,
+// AT-09 (HTTP API): ACS endpoints without secret leak, tenant isolation,
 // CPE telemetry read, ADMIN-only reboot, audit log, and 60s rate limit (429).
 func TestAT09_GenieACSBridgeEndpointsAndSecurity(t *testing.T) {
 	var rebootHits atomic.Int32
@@ -78,9 +78,9 @@ func TestAT09_GenieACSBridgeEndpointsAndSecurity(t *testing.T) {
 
 	// Register ACS endpoint for Tenant A.
 	acsBody, _ := json.Marshal(map[string]string{
-		"name":       "ACS-JKT5",
-		"base_url":   mockACS.URL,
-		"secret_ref": "ENV_ACS_TOP_SECRET",
+		"name":     "ACS-JKT5",
+		"base_url": mockACS.URL,
+		"secret":   "acsuser:acspass",
 	})
 	reqACS := httptest.NewRequest(http.MethodPost, "/api/v1/acs/endpoints", bytes.NewReader(acsBody))
 	reqACS.Header.Set("Authorization", "Bearer "+tokAdmin)
@@ -89,16 +89,16 @@ func TestAT09_GenieACSBridgeEndpointsAndSecurity(t *testing.T) {
 	if recACS.Code != http.StatusCreated {
 		t.Fatalf("create acs endpoint: %d %s", recACS.Code, recACS.Body.String())
 	}
-	if strings.Contains(recACS.Body.String(), "ENV_ACS_TOP_SECRET") {
-		t.Fatalf("secret_ref leaked in POST response")
+	if strings.Contains(recACS.Body.String(), "acspass") {
+		t.Fatalf("secret leaked in POST response")
 	}
 
-	// List ACS endpoints must not expose secret_ref.
+	// List ACS endpoints must not expose the secret.
 	reqListACS := httptest.NewRequest(http.MethodGet, "/api/v1/acs/endpoints", nil)
 	reqListACS.Header.Set("Authorization", "Bearer "+tokAdmin)
 	recListACS := httptest.NewRecorder()
 	h.ServeHTTP(recListACS, reqListACS)
-	if recListACS.Code != http.StatusOK || strings.Contains(recListACS.Body.String(), "ENV_ACS_TOP_SECRET") || !strings.Contains(recListACS.Body.String(), "ACS-JKT5") {
+	if recListACS.Code != http.StatusOK || strings.Contains(recListACS.Body.String(), "acspass") || !strings.Contains(recListACS.Body.String(), "ACS-JKT5") {
 		t.Fatalf("unexpected ACS list response: %d %s", recListACS.Code, recListACS.Body.String())
 	}
 

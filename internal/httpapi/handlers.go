@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,6 +16,7 @@ import (
 	"github.com/airing-labs/valreta/internal/db"
 	"github.com/airing-labs/valreta/internal/genieacs"
 	"github.com/airing-labs/valreta/internal/olt"
+	"github.com/airing-labs/valreta/internal/secret"
 	"github.com/airing-labs/valreta/internal/web"
 )
 
@@ -27,7 +27,7 @@ type Server struct {
 	logger         *slog.Logger
 	genie          genieacs.Bridge
 	oltReader      olt.ReadOnlyReader
-	secretResolver func(string) string
+	keyring        *secret.Keyring
 	rebootMu       sync.Mutex
 	rebootLast     map[string]time.Time
 	rebootCooldown time.Duration
@@ -46,13 +46,24 @@ func NewRouterWithDeps(store *db.Store, cfg config.Config, logger *slog.Logger, 
 	if oltReader == nil {
 		oltReader = olt.NewFiberDoctorReader()
 	}
+	// Config.Load normally supplies the parsed keyring. Callers that only
+	// filled the raw SecretKeys value (tests) get it parsed here; a parse
+	// failure leaves the keyring nil so secret operations fail closed.
+	keyring := cfg.Keyring
+	if keyring == nil && cfg.SecretKeys != "" {
+		if parsed, err := secret.ParseKeyring(cfg.SecretKeys); err == nil {
+			keyring = parsed
+		} else if logger != nil {
+			logger.Error("VALRETA_SECRET_KEYS tidak sah; operasi rahasia ditolak")
+		}
+	}
 	s := &Server{
 		store:          store,
 		cfg:            cfg,
 		logger:         logger,
 		genie:          genieBridge,
 		oltReader:      oltReader,
-		secretResolver: os.Getenv,
+		keyring:        keyring,
 		rebootLast:     make(map[string]time.Time),
 		rebootCooldown: 60 * time.Second,
 	}
@@ -256,21 +267,24 @@ func (s *Server) handleCreatePlan(w http.ResponseWriter, r *http.Request) {
 // --- Routers ---
 
 type routerDTO struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Host      string `json:"host"`
-	APIPort   int    `json:"api_port"`
-	Username  string `json:"username"`
-	IsActive  bool   `json:"is_active"`
-	CreatedAt string `json:"created_at"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Host            string `json:"host"`
+	APIPort         int    `json:"api_port"`
+	Username        string `json:"username"`
+	IsActive        bool   `json:"is_active"`
+	SecretStatus    string `json:"secret_status"`
+	SecretRotatedAt string `json:"secret_rotated_at"`
+	CreatedAt       string `json:"created_at"`
 }
 
 type createRouterReq struct {
-	Name      string `json:"name"`
-	Host      string `json:"host"`
-	APIPort   int    `json:"api_port"`
-	Username  string `json:"username"`
-	SecretRef string `json:"secret_ref"`
+	Name      string  `json:"name"`
+	Host      string  `json:"host"`
+	APIPort   int     `json:"api_port"`
+	Username  string  `json:"username"`
+	Secret    *string `json:"secret"`
+	SecretRef *string `json:"secret_ref"`
 }
 
 func (s *Server) handleListRouters(w http.ResponseWriter, r *http.Request) {
@@ -283,18 +297,23 @@ func (s *Server) handleListRouters(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "query routers failed")
 		return
 	}
-	defer rows.Close()
-
 	out := make([]routerDTO, 0)
 	for rows.Next() {
 		var rt routerDTO
 		var active int
 		if err := rows.Scan(&rt.ID, &rt.Name, &rt.Host, &rt.APIPort, &rt.Username, &active, &rt.CreatedAt); err != nil {
+			rows.Close()
 			writeError(w, http.StatusInternalServerError, "scan router failed")
 			return
 		}
 		rt.IsActive = active == 1
 		out = append(out, rt)
+	}
+	rows.Close()
+	for i := range out {
+		bound, _, boundErr := secret.NormalizeHostPort(out[i].Host, out[i].APIPort)
+		out[i].SecretStatus, out[i].SecretRotatedAt = s.secretStatusFor(
+			r.Context(), claims.TenantID, secret.PurposeRouter, out[i].ID, bound, boundErr, true)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
@@ -306,37 +325,60 @@ func (s *Server) handleCreateRouter(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
+	if rejectSecretRef(w, req.SecretRef) {
+		return
+	}
 	if req.APIPort == 0 {
 		req.APIPort = 8728
 	}
-	if strings.TrimSpace(req.Name) == "" || strings.TrimSpace(req.Host) == "" || strings.TrimSpace(req.Username) == "" || strings.TrimSpace(req.SecretRef) == "" {
-		writeError(w, http.StatusBadRequest, "name, host, username, and secret_ref are required")
+	req.Name = strings.TrimSpace(req.Name)
+	req.Username = strings.TrimSpace(req.Username)
+	if req.Name == "" || req.Username == "" || req.Secret == nil {
+		writeError(w, http.StatusBadRequest, "name, host, username, and secret are required")
+		return
+	}
+	if err := secret.ValidateValue(*req.Secret); err != nil {
+		writeError(w, http.StatusBadRequest, "secret tidak sah: 1-1024 byte tanpa karakter kontrol")
+		return
+	}
+	bound, hostNorm, err := secret.NormalizeHostPort(req.Host, req.APIPort)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "host atau api_port tidak sah")
+		return
+	}
+	if s.keyringFor() == nil {
+		writeError(w, http.StatusServiceUnavailable, "secret keyring belum dikonfigurasi di server")
 		return
 	}
 
 	id := auth.NewID("rtr")
 	now := time.Now().UTC().Format(time.RFC3339)
-	err := s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
+	err = s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(r.Context(), `
 		INSERT INTO routers (id, tenant_id, name, host, api_port, username, secret_ref, is_active, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?)
-	`, id, claims.TenantID, strings.TrimSpace(req.Name), strings.TrimSpace(req.Host), req.APIPort, strings.TrimSpace(req.Username), strings.TrimSpace(req.SecretRef), now); err != nil {
+		VALUES (?, ?, ?, ?, ?, ?, '', 1, ?)
+	`, id, claims.TenantID, req.Name, hostNorm, req.APIPort, req.Username, now); err != nil {
 			return err
 		}
-		return audit.Record(r.Context(), tx, auditEntry(r, "router.created", "router", id, map[string]any{"name": strings.TrimSpace(req.Name)}))
+		if err := audit.Record(r.Context(), tx, auditEntry(r, "router.created", "router", id, map[string]any{"name": req.Name})); err != nil {
+			return err
+		}
+		_, err := s.putSecretTx(r.Context(), tx, r, "router", secret.PurposeRouter, id, bound, *req.Secret, now)
+		return err
 	})
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "create router failed")
 		return
 	}
 	writeJSON(w, http.StatusCreated, routerDTO{
-		ID:        id,
-		Name:      strings.TrimSpace(req.Name),
-		Host:      strings.TrimSpace(req.Host),
-		APIPort:   req.APIPort,
-		Username:  strings.TrimSpace(req.Username),
-		IsActive:  true,
-		CreatedAt: now,
+		ID:           id,
+		Name:         req.Name,
+		Host:         hostNorm,
+		APIPort:      req.APIPort,
+		Username:     req.Username,
+		IsActive:     true,
+		SecretStatus: secret.StatusTerisi,
+		CreatedAt:    now,
 	})
 }
 

@@ -3,6 +3,8 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -17,6 +19,15 @@ import (
 	"github.com/airing-labs/valreta/internal/db"
 	"github.com/airing-labs/valreta/internal/httpapi"
 )
+
+func testSecretKeys(t *testing.T) string {
+	t.Helper()
+	b := make([]byte, 32)
+	if _, err := rand.Read(b); err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(b)
+}
 
 func newTestServer(t *testing.T) (*db.Store, http.Handler, config.Config) {
 	t.Helper()
@@ -33,6 +44,7 @@ func newTestServer(t *testing.T) (*db.Store, http.Handler, config.Config) {
 		JWTSecret:           "test-secret-key-32-bytes-minimum",
 		XenditCallbackToken: "xnd_test_callback_token",
 		Env:                 "test",
+		SecretKeys:          testSecretKeys(t),
 	}
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	return store, httpapi.NewRouter(store, cfg, logger), cfg
@@ -131,7 +143,7 @@ func TestAT07_MultiTenantIsolation(t *testing.T) {
 	_ = json.Unmarshal(recPlan.Body.Bytes(), &planRes)
 
 	recRtr := doAuthed(tokA, http.MethodPost, "/api/v1/routers", map[string]any{
-		"name": "CCR-Core", "host": "192.0.2.10", "username": "valreta", "secret_ref": "ENV_RTR_1",
+		"name": "CCR-Core", "host": "192.0.2.10", "username": "valreta", "secret": "router-pass-1",
 	})
 	if recRtr.Code != http.StatusCreated {
 		t.Fatalf("create router: %d %s", recRtr.Code, recRtr.Body.String())

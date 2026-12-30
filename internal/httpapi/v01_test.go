@@ -58,7 +58,7 @@ func TestV01AuditWrittenAndSurvivesDelete(t *testing.T) {
 	store, h, _ := newTestServer(t)
 	seedTenantOperator(t, store, "t_example", "example-isp", "admin@example.net", "SecretPass123!")
 	tok := loginHelper(t, h, "example-isp", "admin@example.net", "SecretPass123!")
-	rec := doReq(h, tok, http.MethodPost, "/api/v1/routers", `{"name":"R1","host":"192.0.2.1","username":"u","secret_ref":"ENV_X"}`)
+	rec := doReq(h, tok, http.MethodPost, "/api/v1/routers", `{"name":"R1","host":"192.0.2.1","username":"u","secret":"router-pass-1"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create router %d %s", rec.Code, rec.Body.String())
 	}
@@ -66,7 +66,7 @@ func TestV01AuditWrittenAndSurvivesDelete(t *testing.T) {
 	if err := store.Reader.QueryRow(`SELECT action, detail_json FROM audit_logs WHERE tenant_id='t_example'`).Scan(&action, &detail); err != nil {
 		t.Fatalf("audit row: %v", err)
 	}
-	if action != "router.created" || strings.Contains(detail, "ENV_X") {
+	if action != "router.created" || strings.Contains(detail, "router-pass-1") {
 		t.Fatalf("audit action=%q detail=%s", action, detail)
 	}
 	ctx := context.Background()
@@ -74,7 +74,9 @@ func TestV01AuditWrittenAndSurvivesDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	var n int
-	if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE tenant_id='t_example'`).Scan(&n); err != nil || n != 1 {
+	// V0.2: creating a router writes router.created + secret.created in one
+	// transaction; both audit rows survive tenant deletion.
+	if err := store.Reader.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE tenant_id='t_example'`).Scan(&n); err != nil || n != 2 {
 		t.Fatalf("audit after tenant delete n=%d err=%v", n, err)
 	}
 }
@@ -93,13 +95,13 @@ func TestV01AuditFailureCancelsRouterAndReboot(t *testing.T) {
 	seedTenantOperator(t, store, "t_example", "example-isp", "admin@example.net", "SecretPass123!")
 	tok := loginHelper(t, h, "example-isp", "admin@example.net", "SecretPass123!")
 	custID := setupBillingFixture(t, h, tok)
-	if rec := doReq(h, tok, http.MethodPost, "/api/v1/acs/endpoints", `{"name":"ACS","base_url":"`+mockACS.URL+`","secret_ref":""}`); rec.Code != http.StatusCreated {
+	if rec := doReq(h, tok, http.MethodPost, "/api/v1/acs/endpoints", `{"name":"ACS","base_url":"`+mockACS.URL+`","auth_required":false}`); rec.Code != http.StatusCreated {
 		t.Fatalf("acs %d %s", rec.Code, rec.Body.String())
 	}
 	if _, err := store.ExecWrite(context.Background(), `DROP TABLE audit_logs`); err != nil {
 		t.Fatal(err)
 	}
-	if rec := doReq(h, tok, http.MethodPost, "/api/v1/routers", `{"name":"R1","host":"192.0.2.1","username":"u","secret_ref":"ENV_X"}`); rec.Code == http.StatusCreated {
+	if rec := doReq(h, tok, http.MethodPost, "/api/v1/routers", `{"name":"R1","host":"192.0.2.1","username":"u","secret":"router-pass-1"}`); rec.Code == http.StatusCreated {
 		t.Fatal("router created despite audit failure")
 	}
 	var n int
@@ -160,7 +162,7 @@ func TestV01RebootAuditSurvivesCustomerDelete(t *testing.T) {
 	seedTenantOperator(t, store, "t_example", "example-isp", "admin@example.net", "SecretPass123!")
 	tok := loginHelper(t, h, "example-isp", "admin@example.net", "SecretPass123!")
 	custID := setupBillingFixture(t, h, tok)
-	if rec := doReq(h, tok, http.MethodPost, "/api/v1/acs/endpoints", `{"name":"ACS","base_url":"`+acsURL+`","secret_ref":""}`); rec.Code != http.StatusCreated {
+	if rec := doReq(h, tok, http.MethodPost, "/api/v1/acs/endpoints", `{"name":"ACS","base_url":"`+acsURL+`","auth_required":false}`); rec.Code != http.StatusCreated {
 		t.Fatalf("acs %d %s", rec.Code, rec.Body.String())
 	}
 	if rec := doReq(h, tok, http.MethodPost, "/api/v1/customers/"+custID+"/cpe/reboot", ``); rec.Code != http.StatusAccepted {
@@ -188,7 +190,7 @@ func TestV01RebootAuditSurvivesClientDisconnect(t *testing.T) {
 	seedTenantOperator(t, store, "t_example", "example-isp", "admin@example.net", "SecretPass123!")
 	tok := loginHelper(t, h, "example-isp", "admin@example.net", "SecretPass123!")
 	custID := setupBillingFixture(t, h, tok)
-	if rec := doReq(h, tok, http.MethodPost, "/api/v1/acs/endpoints", `{"name":"ACS","base_url":"`+acsURL+`","secret_ref":""}`); rec.Code != http.StatusCreated {
+	if rec := doReq(h, tok, http.MethodPost, "/api/v1/acs/endpoints", `{"name":"ACS","base_url":"`+acsURL+`","auth_required":false}`); rec.Code != http.StatusCreated {
 		t.Fatalf("acs %d %s", rec.Code, rec.Body.String())
 	}
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/customers/"+custID+"/cpe/reboot", strings.NewReader("")).WithContext(ctx)

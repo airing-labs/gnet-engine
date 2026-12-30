@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/airing-labs/valreta/internal/circuit"
+	"github.com/airing-labs/valreta/internal/secret"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -138,7 +139,7 @@ func (c *Client) RebootCPE(ctx context.Context, ep Endpoint, deviceID string) er
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(body))
 	if err != nil {
-		return err
+		return redactErr(err, ep.Secret)
 	}
 	applyAuth(req, ep.Secret)
 	req.Header.Set("Content-Type", "application/json")
@@ -146,16 +147,18 @@ func (c *Client) RebootCPE(ctx context.Context, ep Endpoint, deviceID string) er
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
 		c.Breaker.RecordFailure(ep.ID)
-		return err
+		return redactErr(err, ep.Secret)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
+		// The device response body is never stored or returned: it may
+		// echo credentials. Only the status code is reported.
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
 		if resp.StatusCode >= 500 {
 			c.Breaker.RecordFailure(ep.ID)
 		}
-		return fmt.Errorf("genieacs reboot status %d: %s", resp.StatusCode, string(msg))
+		return fmt.Errorf("genieacs reboot status %d", resp.StatusCode)
 	}
 
 	c.Breaker.RecordSuccess(ep.ID)
@@ -180,19 +183,19 @@ func (c *Client) fetchDevice(ctx context.Context, ep Endpoint, pppoeUser string)
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL, nil)
 	if err != nil {
-		return CPEStatus{}, err
+		return CPEStatus{}, redactErr(err, ep.Secret)
 	}
 	applyAuth(req, ep.Secret)
 
 	resp, err := c.HTTPClient.Do(req)
 	if err != nil {
-		return CPEStatus{}, err
+		return CPEStatus{}, redactErr(err, ep.Secret)
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 256))
-		return CPEStatus{}, fmt.Errorf("genieacs nbi status %d: %s", resp.StatusCode, string(msg))
+		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		return CPEStatus{}, fmt.Errorf("genieacs nbi status %d", resp.StatusCode)
 	}
 
 	var devices []map[string]any
@@ -352,4 +355,18 @@ func firstInt64(root map[string]any, paths ...string) int64 {
 		}
 	}
 	return 0
+}
+
+// redactErr strips the endpoint secret (whole "user:pass" value and the
+// password part alone, in plain/base64/URL-encoded forms) from transport
+// errors, whose URLs may carry legacy userinfo.
+func redactErr(err error, secretValue string) error {
+	if err == nil || secretValue == "" {
+		return err
+	}
+	values := []string{secretValue}
+	if _, pass, ok := strings.Cut(secretValue, ":"); ok && pass != "" {
+		values = append(values, pass)
+	}
+	return errors.New(secret.Redact(err.Error(), values...))
 }
