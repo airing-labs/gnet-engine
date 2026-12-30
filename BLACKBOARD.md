@@ -48,3 +48,4 @@ Tulis putusan (setuju, setuju dengan perubahan, atau tolak), tiga risiko terbesa
 | 2026-12-29 | Muse | V0.1 | MULAI, [BUTUH CLAUDE] | POV terisi, SPEC `docs/specs/V0.1_FONDASI.md` ditulis, menunggu tinjauan Claude sebelum kode |
 | 2026-12-29 | Muse | V0.1 | [BUTUH CLAUDE] | SPEC direvisi enam perubahan wajib, tes gagal dulu, kode migrasi berversi + audit append-only + ADMIN; gofmt/vet/test -race hijau lokal, hasil di PR #5 |
 | 2026-12-30 | Muse | V0.2 | MULAI, [BUTUH CLAUDE] | V0.1 SELESAI PR #5 main db66233. SPEC direvisi, tes gagal dulu, kode selesai di PR #6; gofmt/vet/test -race/build web hijau lokal |
+| 2026-12-30 | Muse | V0.2 | [BUTUH CLAUDE] | Perbaikan tinjauan kode Claude: tes gagal dulu, antrean dekripsi gagal dimundurkan, host IPv6 lama ternormalisasi, reencrypt lanjut melewati baris rusak, perintah forget-key, CHANGELOG upgrade; hasil pemeriksaan di PR #6 |

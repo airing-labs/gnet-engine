@@ -382,8 +382,12 @@ func ValidateStoredKeys(ctx context.Context, q Querier, kr *Keyring) error {
 	}
 	if len(missing) > 0 {
 		sort.Strings(missing)
-		return fmt.Errorf("%w: key_id %s not in VALRETA_SECRET_KEYS; restore the keyring from operator backup or refill device credentials",
-			ErrKeyMissing, strings.Join(missing, ", "))
+		var cmds []string
+		for _, id := range missing {
+			cmds = append(cmds, "valreta secret forget-key "+id)
+		}
+		return fmt.Errorf("%w: key_id %s not in VALRETA_SECRET_KEYS; restore the keyring from operator backup, set VALRETA_SECRET_KEYS (development uses a random per-process keyring, so a restart hits this too), or permanently forget the stored secrets with: %s, then refill device credentials",
+			ErrKeyMissing, strings.Join(missing, ", "), strings.Join(cmds, "; "))
 	}
 	return nil
 }
@@ -418,6 +422,7 @@ func Reencrypt(ctx context.Context, store *db.Store, kr *Keyring) (int, error) {
 	}
 
 	moved := 0
+	var failed []string
 	for _, id := range ids {
 		didMove := false
 		err := store.WithWriteTx(ctx, func(tx *sql.Tx) error {
@@ -471,11 +476,92 @@ func Reencrypt(ctx context.Context, store *db.Store, kr *Keyring) (int, error) {
 			return nil
 		})
 		if err != nil {
-			return moved, fmt.Errorf("reencrypt secret %s: %w", id, err)
+			// Satu baris rusak tidak menghentikan baris lain; id-nya
+			// dilaporkan di akhir supaya kunci lama tidak terkunci.
+			failed = append(failed, id)
+			continue
 		}
 		if didMove {
 			moved++
 		}
 	}
+	if len(failed) > 0 {
+		sort.Strings(failed)
+		return moved, fmt.Errorf("reencrypt failed for secret id(s) %s; other rows were moved, fix or forget the failed rows and run again",
+			strings.Join(failed, ", "))
+	}
 	return moved, nil
+}
+
+// ForgetKey menghapus semua baris rahasia yang memakai keyID, untuk
+// pemulihan bila kunci itu hilang permanen: server menolak hidup dan
+// API isi ulang tidak bisa dipakai sebelum barisnya dibuang. Menolak
+// bila keyID masih ada di keyring. Setiap baris tercatat di audit
+// tenant-nya, aktor system, aksi secret.forgotten, dalam transaksi
+// yang sama dengan penghapusannya. Mengembalikan jumlah baris terhapus;
+// tidak ada baris bukan galat.
+func ForgetKey(ctx context.Context, store *db.Store, kr *Keyring, keyID string) (int, error) {
+	if strings.TrimSpace(keyID) == "" {
+		return 0, errors.New("forget-key requires a key_id")
+	}
+	if kr.Has(keyID) {
+		return 0, fmt.Errorf("key_id %s is still in VALRETA_SECRET_KEYS; remove it from the keyring first if it is truly lost", keyID)
+	}
+	rows, err := store.Reader.QueryContext(ctx,
+		`SELECT id, tenant_id, purpose, target_id FROM tenant_secrets WHERE key_id = ? ORDER BY id`, keyID)
+	if err != nil {
+		return 0, fmt.Errorf("list secrets to forget: %w", err)
+	}
+	type victim struct{ id, tenantID, purpose, targetID string }
+	var victims []victim
+	for rows.Next() {
+		var v victim
+		if err := rows.Scan(&v.id, &v.tenantID, &v.purpose, &v.targetID); err != nil {
+			_ = rows.Close()
+			return 0, err
+		}
+		victims = append(victims, v)
+	}
+	_ = rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	removed := 0
+	for _, v := range victims {
+		didRemove := false
+		err := store.WithWriteTx(ctx, func(tx *sql.Tx) error {
+			res, err := tx.ExecContext(ctx,
+				`DELETE FROM tenant_secrets WHERE id = ? AND key_id = ?`, v.id, keyID)
+			if err != nil {
+				return err
+			}
+			if n, _ := res.RowsAffected(); n == 0 {
+				return nil
+			}
+			if err := audit.Record(ctx, tx, audit.Entry{
+				TenantID:   v.tenantID,
+				ActorID:    "system",
+				ActorRole:  "system",
+				Action:     "secret.forgotten",
+				EntityType: "tenant_secret",
+				EntityID:   v.targetID,
+				Detail: map[string]any{
+					"purpose":   v.purpose,
+					"target_id": v.targetID,
+					"key_id":    keyID,
+				},
+			}); err != nil {
+				return err
+			}
+			didRemove = true
+			return nil
+		})
+		if err != nil {
+			return removed, fmt.Errorf("forget secret %s: %w", v.id, err)
+		}
+		if didRemove {
+			removed++
+		}
+	}
+	return removed, nil
 }

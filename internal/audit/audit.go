@@ -38,6 +38,7 @@ var allowedDetail = map[string][]string{
 	"secret.created":     {"purpose", "target_id", "key_id"},
 	"secret.rotated":     {"purpose", "target_id", "key_id"},
 	"secret.reencrypted": {"purpose", "target_id", "key_id"},
+	"secret.forgotten":   {"purpose", "target_id", "key_id"},
 }
 
 // Record inserts one audit row inside tx. It never commits on its own.

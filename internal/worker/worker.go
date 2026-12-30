@@ -93,8 +93,11 @@ func (j provJobRow) stale() bool {
 // inactive router, missing secret, or bound_address that no longer matches
 // the router address. Stale jobs pass the filter regardless of secret
 // readiness and are marked DONE without opening a connection. A decrypt
-// failure holds the job PENDING (attempts untouched, no connection) and
-// logs secret.decrypt_failed; it is not an audit event.
+// failure holds the job PENDING without consuming attempts, defers
+// next_run_at by 5 minutes so held jobs cannot starve other tenants,
+// opens no connection, and logs secret.decrypt_failed; it is not an
+// audit event. The same deferral applies when the router address
+// cannot be normalized.
 func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 	if r.Provisioner == nil {
 		return 0
@@ -153,16 +156,18 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 		now := time.Now().UTC()
 		if j.stale() {
 			_, _ = r.Store.ExecWrite(ctx, `
-				UPDATE provisioning_jobs SET status = 'DONE', last_error = '', updated_at = ? WHERE id = ?
-			`, now.Format(time.RFC3339), j.ID)
+				UPDATE provisioning_jobs SET status = 'DONE', last_error = ?, updated_at = ? WHERE id = ?
+			`, "dilewati: status pelanggan sudah berubah ("+j.CustomerStatus+") untuk aksi "+j.Action,
+				now.Format(time.RFC3339), j.ID)
 			processed++
 			continue
 		}
 
 		bound, hostNorm, err := secret.NormalizeHostPort(j.Host, j.APIPort)
 		if err != nil {
-			// Address cannot be normalized: hold without consuming attempts.
+			// Address cannot be normalized: hold, deferred, no attempts.
 			r.logger().Warn("secret.needs_secret", "job_id", j.ID, "tenant_id", j.TenantID, "router_id", j.RouterID)
+			r.deferJob(ctx, j.ID, now)
 			continue
 		}
 		password, _, err := secret.Resolve(ctx, r.Store.Reader, r.Keyring, j.TenantID, secret.PurposeRouter, j.RouterID, bound)
@@ -170,8 +175,9 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 			if errors.Is(err, secret.ErrDecryptFailed) || errors.Is(err, secret.ErrKeyMissing) {
 				r.logger().Warn("secret.decrypt_failed", "job_id", j.ID, "tenant_id", j.TenantID, "router_id", j.RouterID)
 			}
-			// Held: stays PENDING, attempts and next_run_at untouched,
-			// no connection, never an empty password.
+			// Held: stays PENDING, attempts untouched, next_run_at
+			// deferred 5 minutes, no connection, never empty password.
+			r.deferJob(ctx, j.ID, now)
 			continue
 		}
 		target := mikrotik.RouterTarget{
@@ -209,6 +215,16 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 		processed++
 	}
 	return processed
+}
+
+// deferJob pushes a held job 5 minutes out without consuming attempts,
+// so a batch of undecryptable secrets cannot fill the fetch quota and
+// starve other tenants' jobs.
+func (r *Runner) deferJob(ctx context.Context, jobID string, now time.Time) {
+	_, _ = r.Store.ExecWrite(ctx, `
+		UPDATE provisioning_jobs SET next_run_at = ?, updated_at = ?
+		WHERE id = ? AND status = 'PENDING'
+	`, now.Add(5*time.Minute).Format(time.RFC3339), now.Format(time.RFC3339), jobID)
 }
 
 type notifJobRow struct {

@@ -65,7 +65,7 @@ Configuration examples live in [`deploy/env.example`](deploy/env.example) (appli
 
 #### Device secret keyring
 
-The operator supplies the master keyring through `VALRETA_SECRET_KEYS`: a comma-separated list of base64-encoded 32-byte keys (`openssl rand -base64 32`). The first key encrypts new and rotated device secrets; every listed key can decrypt. Production refuses to start with an empty, malformed, duplicated, or example keyring — there is no default key. In development an empty keyring is replaced by a random per-process key, so device secrets do not survive a restart.
+The operator supplies the master keyring through `VALRETA_SECRET_KEYS`: a comma-separated list of base64-encoded 32-byte keys (`openssl rand -base64 32`). The first key encrypts new and rotated device secrets; every listed key can decrypt. Production refuses to start with an empty, malformed, duplicated, or example keyring — there is no default key. In development an empty keyring is replaced by a random per-process key, so the next restart generates a different keyring and the server refuses to start while stored device secrets use the old key; set `VALRETA_SECRET_KEYS`, or drop those rows with `valreta secret forget-key <key_id>` and refill the credentials.
 
 **Back up the keyring before upgrading, separately from database backups.** A database backup without its keyring cannot recover any device credential (each one would have to be re-entered by the tenant ADMIN), and storing the keyring backup next to the database backup defeats the encryption. To rotate keys: prepend the new key, keep the old key after it, restart, run `valreta secret reencrypt`, and remove the old key only after reencrypt finishes and older database backups have expired.
 

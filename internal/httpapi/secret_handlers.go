@@ -112,10 +112,15 @@ type putSecretReq struct {
 type deviceKind struct {
 	entityType string
 	purpose    secret.Purpose
-	// lookup returns the bound address for the device and, for ACS, the
-	// cleaned base_url to persist. found=false means 404 (including
-	// cross-tenant ids).
-	lookup func(ctx context.Context, tenantID, id string) (bound, cleanBaseURL string, found bool, err error)
+	// lookup returns the bound address for the device and the normalized
+	// address value to persist back to the device row in the same
+	// transaction (host for router/OLT, cleaned base_url for ACS), so a
+	// legacy non-compact IPv6 host cannot leave the secret bound to an
+	// address the SQL worker filter never matches. found=false means
+	// 404 (including cross-tenant ids).
+	lookup func(ctx context.Context, tenantID, id string) (bound, cleanStored string, found bool, err error)
+	// persist writes cleanStored to the device row inside tx.
+	persist func(ctx context.Context, tx *sql.Tx, tenantID, id, cleanStored string) error
 }
 
 func (s *Server) routerKind() deviceKind {
@@ -134,8 +139,12 @@ func (s *Server) routerKind() deviceKind {
 			if err != nil {
 				return "", "", false, err
 			}
-			bound, _, err := secret.NormalizeHostPort(host, port)
-			return bound, "", true, err
+			bound, hostNorm, err := secret.NormalizeHostPort(host, port)
+			return bound, hostNorm, true, err
+		},
+		persist: func(ctx context.Context, tx *sql.Tx, tenantID, id, cleanStored string) error {
+			_, err := tx.ExecContext(ctx, `UPDATE routers SET host = ? WHERE id = ? AND tenant_id = ?`, cleanStored, id, tenantID)
+			return err
 		},
 	}
 }
@@ -156,8 +165,12 @@ func (s *Server) oltKind() deviceKind {
 			if err != nil {
 				return "", "", false, err
 			}
-			bound, _, err := secret.NormalizeHostPort(host, port)
-			return bound, "", true, err
+			bound, hostNorm, err := secret.NormalizeHostPort(host, port)
+			return bound, hostNorm, true, err
+		},
+		persist: func(ctx context.Context, tx *sql.Tx, tenantID, id, cleanStored string) error {
+			_, err := tx.ExecContext(ctx, `UPDATE olt_devices SET host = ? WHERE id = ? AND tenant_id = ?`, cleanStored, id, tenantID)
+			return err
 		},
 	}
 }
@@ -181,6 +194,10 @@ func (s *Server) acsKind() deviceKind {
 			// stored base_url and binds the secret to the clean address.
 			clean, err := secret.NormalizeBaseURL(secret.MaskBaseURL(baseURL))
 			return clean, clean, true, err
+		},
+		persist: func(ctx context.Context, tx *sql.Tx, tenantID, id, cleanStored string) error {
+			_, err := tx.ExecContext(ctx, `UPDATE acs_endpoints SET base_url = ?, auth_required = 1 WHERE id = ? AND tenant_id = ?`, cleanStored, id, tenantID)
+			return err
 		},
 	}
 }
@@ -211,7 +228,7 @@ func (s *Server) handlePutSecret(kind deviceKind) http.HandlerFunc {
 			writeError(w, http.StatusBadRequest, "secret tidak sah: 1-1024 byte tanpa karakter kontrol")
 			return
 		}
-		bound, cleanBaseURL, found, err := kind.lookup(r.Context(), claims.TenantID, id)
+		bound, cleanStored, found, err := kind.lookup(r.Context(), claims.TenantID, id)
 		if !found && err == nil {
 			writeError(w, http.StatusNotFound, "device not found")
 			return
@@ -231,11 +248,8 @@ func (s *Server) handlePutSecret(kind deviceKind) http.HandlerFunc {
 		now := time.Now().UTC().Format(time.RFC3339)
 		var row secret.Row
 		err = s.store.WithWriteTx(r.Context(), func(tx *sql.Tx) error {
-			if cleanBaseURL != "" {
-				if _, err := tx.ExecContext(r.Context(), `
-					UPDATE acs_endpoints SET base_url = ?, auth_required = 1
-					WHERE id = ? AND tenant_id = ?
-				`, cleanBaseURL, id, claims.TenantID); err != nil {
+			if cleanStored != "" && kind.persist != nil {
+				if err := kind.persist(r.Context(), tx, claims.TenantID, id, cleanStored); err != nil {
 					return err
 				}
 			}
