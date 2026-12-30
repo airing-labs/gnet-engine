@@ -418,3 +418,37 @@ func TestV02LegacyACSNoAuthAndUserinfo(t *testing.T) {
 		t.Fatalf("CPE sesudah bersih=%d", rec.Code)
 	}
 }
+
+// Router/OLT lama beralamat IPv6 tidak ringkas: isi ulang rahasia
+// menyimpan host ternormalisasi dalam transaksi yang sama, status terisi.
+func TestV02PutSecretNormalizesLegacyIPv6Host(t *testing.T) {
+	store, h, _, _ := v02Server(t, &fakeGenie{}, &fakeOLTReader{})
+	tok := v02SeedAdmin(t, store, h)
+	ctx := context.Background()
+	for _, q := range []string{
+		`INSERT INTO routers (id,tenant_id,name,host,api_port,username,secret_ref,is_active,created_at) VALUES ('r6','t_example','R6','2001:db8:0:0:0:0:0:1',8728,'u','',1,'2026-01-01T00:00:00Z')`,
+		`INSERT INTO olt_devices (id,tenant_id,name,vendor,host,port,username,secret_ref,is_active,created_at) VALUES ('o6','t_example','O6','ZTE_C320','2001:db8:0:0:0:0:0:2',23,'u','',1,'2026-01-01T00:00:00Z')`,
+	} {
+		if _, err := store.ExecWrite(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if rec := v02PutSecret(t, h, tok, "/api/v1/routers/r6/secret", "router-pass"); rec.Code != http.StatusOK {
+		t.Fatalf("PUT router secret=%d %s", rec.Code, rec.Body.String())
+	}
+	if rec := v02PutSecret(t, h, tok, "/api/v1/olts/o6/secret", "olt-pass"); rec.Code != http.StatusOK {
+		t.Fatalf("PUT olt secret=%d %s", rec.Code, rec.Body.String())
+	}
+	var rHost, oHost string
+	_ = store.Reader.QueryRow(`SELECT host FROM routers WHERE id='r6'`).Scan(&rHost)
+	_ = store.Reader.QueryRow(`SELECT host FROM olt_devices WHERE id='o6'`).Scan(&oHost)
+	if rHost != "2001:db8::1" || oHost != "2001:db8::2" {
+		t.Fatalf("host tersimpan router=%q olt=%q want ringkas", rHost, oHost)
+	}
+	if items := v02List(t, h, tok, "/api/v1/routers"); len(items) != 1 || items[0]["secret_status"] != "terisi" {
+		t.Fatalf("daftar router=%v want terisi", items)
+	}
+	if items := v02List(t, h, tok, "/api/v1/olts"); len(items) != 1 || items[0]["secret_status"] != "terisi" {
+		t.Fatalf("daftar olt=%v want terisi", items)
+	}
+}

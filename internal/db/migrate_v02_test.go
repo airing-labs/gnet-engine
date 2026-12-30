@@ -24,6 +24,7 @@ func TestV02MigrateFromV01WithData(t *testing.T) {
 		`INSERT INTO routers (id,tenant_id,name,host,api_port,username,secret_ref,created_at) VALUES ('r1','t1','R1','EXAMPLE.Net.',8728,'u','OLD_REF','2026-01-01T00:00:00Z')`,
 		`INSERT INTO acs_endpoints (id,tenant_id,name,base_url,secret_ref,created_at) VALUES ('a1','t1','ACS-noauth','http://192.0.2.1:7557','','2026-01-01T00:00:00Z')`,
 		`INSERT INTO acs_endpoints (id,tenant_id,name,base_url,secret_ref,created_at) VALUES ('a2','t1','ACS-auth','http://192.0.2.2:7557','OLD_REF','2026-01-01T00:00:00Z')`,
+		`INSERT INTO acs_endpoints (id,tenant_id,name,base_url,secret_ref,created_at) VALUES ('a3','t1','ACS-userinfo','http://user:pass@192.0.2.3:7557','','2026-01-01T00:00:00Z')`,
 	} {
 		if _, err := s.ExecWrite(ctx, q); err != nil {
 			t.Fatalf("%s: %v", q, err)
@@ -39,11 +40,12 @@ func TestV02MigrateFromV01WithData(t *testing.T) {
 		if got := versions(t, s); len(got) != 4 || got[3] != 4 {
 			t.Fatalf("versions=%v", got)
 		}
-		var authNo, authYes int
+		var authNo, authYes, authUserinfo int
 		_ = s.Reader.QueryRow(`SELECT auth_required FROM acs_endpoints WHERE id='a1'`).Scan(&authNo)
 		_ = s.Reader.QueryRow(`SELECT auth_required FROM acs_endpoints WHERE id='a2'`).Scan(&authYes)
-		if authNo != 0 || authYes != 1 {
-			t.Fatalf("auth_required a1=%d a2=%d want 0/1", authNo, authYes)
+		_ = s.Reader.QueryRow(`SELECT auth_required FROM acs_endpoints WHERE id='a3'`).Scan(&authUserinfo)
+		if authNo != 0 || authYes != 1 || authUserinfo != 1 {
+			t.Fatalf("auth_required a1=%d a2=%d a3(userinfo)=%d want 0/1/1", authNo, authYes, authUserinfo)
 		}
 		var host string
 		_ = s.Reader.QueryRow(`SELECT host FROM routers WHERE id='r1'`).Scan(&host)

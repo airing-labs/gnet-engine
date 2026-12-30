@@ -153,8 +153,8 @@ func TestV02WorkerStaleJobsDone(t *testing.T) {
 		t.Fatalf("pekerjaan usang tidak boleh membuka koneksi: %v", f.prov.called)
 	}
 	for _, job := range []string{"j1", "j2"} {
-		if status, attempts, _, _ := f.jobState(t, job); status != "DONE" || attempts != 0 {
-			t.Fatalf("%s status=%s attempts=%d want DONE/0", job, status, attempts)
+		if status, attempts, lastErr, _ := f.jobState(t, job); status != "DONE" || attempts != 0 || lastErr == "" {
+			t.Fatalf("%s status=%s attempts=%d lastErr=%q want DONE/0/alasan", job, status, attempts, lastErr)
 		}
 	}
 }
@@ -174,8 +174,10 @@ func TestV02WorkerDecryptFailHeldAndRedaction(t *testing.T) {
 		t.Fatalf("dekripsi gagal harus ditahan tanpa koneksi, n=%d called=%v", n, f.prov.called)
 	}
 	status, attempts, _, nextRun := f.jobState(t, "j1")
-	if status != "PENDING" || attempts != 0 || nextRun != f.now {
-		t.Fatalf("j1 status=%s attempts=%d next=%s", status, attempts, nextRun)
+	next, perr := time.Parse(time.RFC3339, nextRun)
+	if status != "PENDING" || attempts != 0 || perr != nil ||
+		next.Before(time.Now().UTC().Add(4*time.Minute)) || next.After(time.Now().UTC().Add(6*time.Minute)) {
+		t.Fatalf("j1 status=%s attempts=%d next=%s want PENDING/0/+5m", status, attempts, nextRun)
 	}
 	if !strings.Contains(f.logBuf.String(), "secret.decrypt_failed") || strings.Contains(f.logBuf.String(), "pass-1") {
 		t.Fatalf("log decrypt_failed salah: %s", f.logBuf.String())
@@ -204,4 +206,55 @@ func TestV02WorkerDecryptFailHeldAndRedaction(t *testing.T) {
 		}
 	}
 	_ = io.Discard
+}
+
+// Tes 15 (dekripsi gagal): sepuluh pekerjaan tenant A yang gagal dibuka
+// dimundurkan 5 menit tanpa attempts, lalu pekerjaan tenant B jalan.
+func TestV02WorkerDecryptFailDoesNotBlockOtherTenant(t *testing.T) {
+	f := newWorkerFixture(t)
+	for i := 0; i < 10; i++ {
+		sfx := string(rune('a' + i))
+		f.seed(t, "ta", "ra"+sfx, "ca"+sfx, "ja"+sfx, "ISOLATE", "ISOLATED", "pass-a", 1)
+	}
+	f.seed(t, "tb", "rb", "cb", "jb", "ISOLATE", "ISOLATED", "pass-b", 1)
+	ctx := context.Background()
+	if _, err := f.store.ExecWrite(ctx, `UPDATE tenant_secrets SET ciphertext=x'00112233' WHERE tenant_id='ta'`); err != nil {
+		t.Fatal(err)
+	}
+	_ = f.runner.ProcessProvisioningOnce(ctx)
+	_ = f.runner.ProcessProvisioningOnce(ctx)
+	if status, attempts, _, _ := f.jobState(t, "jb"); status != "DONE" || attempts != 0 {
+		t.Fatalf("jb status=%s attempts=%d want DONE/0", status, attempts)
+	}
+	var deferred int
+	_ = f.store.Reader.QueryRow(`SELECT COUNT(*) FROM provisioning_jobs WHERE tenant_id='ta' AND status='PENDING' AND attempts=0 AND next_run_at > ?`,
+		time.Now().UTC().Add(4*time.Minute).Format(time.RFC3339)).Scan(&deferred)
+	if deferred != 10 {
+		t.Fatalf("pekerjaan A termundur=%d want 10", deferred)
+	}
+}
+
+// Alamat yang tidak bisa dinormalisasi juga dimundurkan, bukan diambil
+// ulang setiap putaran.
+func TestV02WorkerBadAddressDeferred(t *testing.T) {
+	f := newWorkerFixture(t)
+	f.seed(t, "t1", "r1", "c1", "j1", "ISOLATE", "ISOLATED", "pass-1", 1)
+	ctx := context.Background()
+	for _, q := range []string{
+		`UPDATE routers SET host='bad host' WHERE id='r1'`,
+		`UPDATE tenant_secrets SET bound_address='bad host:8728' WHERE target_id='r1'`,
+	} {
+		if _, err := f.store.ExecWrite(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = f.runner.ProcessProvisioningOnce(ctx)
+	status, attempts, _, nextRun := f.jobState(t, "j1")
+	next, perr := time.Parse(time.RFC3339, nextRun)
+	if status != "PENDING" || attempts != 0 || perr != nil || next.Before(time.Now().UTC().Add(4*time.Minute)) {
+		t.Fatalf("j1 status=%s attempts=%d next=%s want PENDING/0/+5m", status, attempts, nextRun)
+	}
+	if len(f.prov.called) != 0 {
+		t.Fatalf("tidak boleh koneksi: %v", f.prov.called)
+	}
 }

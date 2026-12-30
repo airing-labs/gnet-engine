@@ -107,6 +107,19 @@ func TestV02KeyringParseFingerprintAndWrongKey(t *testing.T) {
 	if !errors.Is(err, secret.ErrKeyMissing) {
 		t.Fatalf("error harus ErrKeyMissing, got %v", err)
 	}
+	for _, want := range []string{"VALRETA_SECRET_KEYS", "valreta secret forget-key " + row.KeyID} {
+		if !strings.Contains(err.Error(), want) {
+			t.Fatalf("pesan galat harus menyebut %q: %v", want, err)
+		}
+	}
+	// Tes 14: kunci benar dipasang kembali, rahasia terbuka tanpa isi ulang.
+	if err := secret.ValidateStoredKeys(context.Background(), store.Reader, kr); err != nil {
+		t.Fatalf("kunci benar dipasang kembali: %v", err)
+	}
+	got, _, err := secret.Resolve(context.Background(), store.Reader, kr, "t1", secret.PurposeRouter, "r1", "192.0.2.1:8728")
+	if err != nil || got != "nilai-rahasia" {
+		t.Fatalf("Resolve sesudah kunci kembali=%q err=%v", got, err)
+	}
 }
 
 // Tes 4: binding, AAD tamper, purpose check, unique.
@@ -321,5 +334,117 @@ func TestV02ValidateNormalizeRedact(t *testing.T) {
 	raw, _ := json.Marshal(map[string]string{"secret_status": secret.StatusTerisi})
 	if strings.Contains(string(raw), value) {
 		t.Fatal("status bocor")
+	}
+}
+
+// Reencrypt: satu baris rusak tidak menghentikan baris lain; id gagal
+// dilaporkan dan galat bukan nil.
+func TestV02ReencryptCorruptRowContinues(t *testing.T) {
+	oldB64, _ := randKeyB64(t)
+	newB64, _ := randKeyB64(t)
+	oldKR := mustKeyring(t, oldB64)
+	bothKR := mustKeyring(t, newB64+","+oldB64)
+	store := openStore(t)
+	seedTenant(t, store, "t1")
+	var badID string
+	for i := 1; i <= 3; i++ {
+		row := put(t, store, oldKR, "t1", secret.PurposeRouter, "r"+string(rune('0'+i)), "192.0.2.1:8728", "nilai")
+		if i == 2 {
+			badID = row.ID
+		}
+	}
+	if _, err := store.ExecWrite(context.Background(), `UPDATE tenant_secrets SET ciphertext=x'00112233' WHERE id=?`, badID); err != nil {
+		t.Fatal(err)
+	}
+	moved, err := secret.Reencrypt(context.Background(), store, bothKR)
+	if err == nil || !strings.Contains(err.Error(), badID) {
+		t.Fatalf("reencrypt harus gagal menyebut id rusak %s, moved=%d err=%v", badID, moved, err)
+	}
+	if moved != 2 {
+		t.Fatalf("moved=%d want 2", moved)
+	}
+	var active int
+	_ = store.Reader.QueryRow(`SELECT COUNT(*) FROM tenant_secrets WHERE key_id=?`, bothKR.ActiveID()).Scan(&active)
+	if active != 2 {
+		t.Fatalf("baris kunci aktif=%d want 2", active)
+	}
+	// Diulang: baris baik sudah aktif, hanya baris rusak yang gagal lagi.
+	moved, err = secret.Reencrypt(context.Background(), store, bothKR)
+	if moved != 0 || err == nil || !strings.Contains(err.Error(), badID) {
+		t.Fatalf("reencrypt ulang moved=%d err=%v", moved, err)
+	}
+}
+
+// Tes 17: isi ulang ADMIN bersamaan dengan reencrypt, nilai baru bertahan.
+func TestV02RefillConcurrentReencrypt(t *testing.T) {
+	for round := 0; round < 25; round++ {
+		oldB64, _ := randKeyB64(t)
+		newB64, _ := randKeyB64(t)
+		oldKR := mustKeyring(t, oldB64)
+		bothKR := mustKeyring(t, newB64+","+oldB64)
+		store := openStore(t)
+		seedTenant(t, store, "t1")
+		put(t, store, oldKR, "t1", secret.PurposeRouter, "r1", "192.0.2.1:8728", "nilai-lama")
+		var wg sync.WaitGroup
+		errs := make([]error, 2)
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			_, errs[0] = secret.Reencrypt(context.Background(), store, bothKR)
+		}()
+		go func() {
+			defer wg.Done()
+			errs[1] = store.WithWriteTx(context.Background(), func(tx *sql.Tx) error {
+				_, _, err := secret.PutTx(context.Background(), tx, bothKR, "t1", secret.PurposeRouter, "r1", "192.0.2.1:8728", "nilai-baru", "2026-01-02T00:00:00Z")
+				return err
+			})
+		}()
+		wg.Wait()
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("putaran %d err[%d]=%v", round, i, err)
+			}
+		}
+		got, row, err := secret.Resolve(context.Background(), store.Reader, bothKR, "t1", secret.PurposeRouter, "r1", "192.0.2.1:8728")
+		if err != nil || got != "nilai-baru" || row.KeyID != bothKR.ActiveID() {
+			t.Fatalf("putaran %d got=%q key=%s err=%v", round, got, row.KeyID, err)
+		}
+		_ = store.Close()
+	}
+}
+
+// ForgetKey: hapus baris berkunci hilang + audit system per tenant;
+// menolak bila kunci masih di keyring.
+func TestV02ForgetKey(t *testing.T) {
+	lostB64, _ := randKeyB64(t)
+	newB64, _ := randKeyB64(t)
+	lostKR := mustKeyring(t, lostB64)
+	newKR := mustKeyring(t, newB64)
+	store := openStore(t)
+	seedTenant(t, store, "t1")
+	seedTenant(t, store, "t2")
+	put(t, store, lostKR, "t1", secret.PurposeRouter, "r1", "192.0.2.1:8728", "nilai-1")
+	put(t, store, lostKR, "t2", secret.PurposeOLT, "o1", "192.0.2.2:23", "nilai-2")
+	put(t, store, newKR, "t1", secret.PurposeACS, "a1", "http://192.0.2.3:7557", "nilai-3")
+	ctx := context.Background()
+	if _, err := secret.ForgetKey(ctx, store, lostKR, lostKR.ActiveID()); err == nil {
+		t.Fatal("forget-key harus menolak kunci yang masih di keyring")
+	}
+	removed, err := secret.ForgetKey(ctx, store, newKR, lostKR.ActiveID())
+	if err != nil || removed != 2 {
+		t.Fatalf("ForgetKey removed=%d err=%v want 2", removed, err)
+	}
+	var left, audits int
+	_ = store.Reader.QueryRow(`SELECT COUNT(*) FROM tenant_secrets`).Scan(&left)
+	_ = store.Reader.QueryRow(`SELECT COUNT(*) FROM audit_logs WHERE action='secret.forgotten' AND actor_id='system'`).Scan(&audits)
+	if left != 1 || audits != 2 {
+		t.Fatalf("left=%d audits=%d want 1/2", left, audits)
+	}
+	if err := secret.ValidateStoredKeys(ctx, store.Reader, newKR); err != nil {
+		t.Fatalf("sesudah forget-key server harus bisa hidup: %v", err)
+	}
+	// Ulangi: tidak ada baris, bukan galat.
+	if removed, err := secret.ForgetKey(ctx, store, newKR, lostKR.ActiveID()); err != nil || removed != 0 {
+		t.Fatalf("ForgetKey ulang removed=%d err=%v", removed, err)
 	}
 }
