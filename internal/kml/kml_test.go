@@ -12,12 +12,12 @@ import (
 const sampleKML = `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
-    <name>Feeder-Papringan-01</name>
+    <name>Feeder-Contoh-01</name>
     <Placemark>
       <name>Segmen OLT-ODC</name>
       <LineString>
         <coordinates>
-          110.3695,-7.7956,0 110.3785,-7.7956,0 110.3875,-7.7956,0
+          100.3695,-7.7956,0 100.3785,-7.7956,0 100.3875,-7.7956,0
         </coordinates>
       </LineString>
     </Placemark>
@@ -25,12 +25,12 @@ const sampleKML = `<?xml version="1.0" encoding="UTF-8"?>
 </kml>`
 
 func TestAT11_StreamingKMLKMZAndLinkBudget(t *testing.T) {
-	// 1. Valid KML (~2 km east-west near Yogyakarta).
+	// 1. Valid KML (~2 km east-west at synthetic coordinates in open sea).
 	parsed, err := ReadAndParse(strings.NewReader(sampleKML), "feeder.kml", MaxUploadBytes)
 	if err != nil {
 		t.Fatalf("ReadAndParse KML: %v", err)
 	}
-	if parsed.Name != "Feeder-Papringan-01" || parsed.PointCount != 3 {
+	if parsed.Name != "Feeder-Contoh-01" || parsed.PointCount != 3 {
 		t.Fatalf("unexpected parsed metadata: %+v", parsed)
 	}
 	if math.Abs(parsed.DistanceKM-1.98) > 0.15 {

@@ -78,7 +78,7 @@ func TestAT09_GenieACSBridgeEndpointsAndSecurity(t *testing.T) {
 
 	// Register ACS endpoint for Tenant A.
 	acsBody, _ := json.Marshal(map[string]string{
-		"name":     "ACS-JKT5",
+		"name":     "ACS-CONTOH-01",
 		"base_url": mockACS.URL,
 		"secret":   "acsuser:acspass",
 	})
@@ -98,7 +98,7 @@ func TestAT09_GenieACSBridgeEndpointsAndSecurity(t *testing.T) {
 	reqListACS.Header.Set("Authorization", "Bearer "+tokAdmin)
 	recListACS := httptest.NewRecorder()
 	h.ServeHTTP(recListACS, reqListACS)
-	if recListACS.Code != http.StatusOK || strings.Contains(recListACS.Body.String(), "acspass") || !strings.Contains(recListACS.Body.String(), "ACS-JKT5") {
+	if recListACS.Code != http.StatusOK || strings.Contains(recListACS.Body.String(), "acspass") || !strings.Contains(recListACS.Body.String(), "ACS-CONTOH-01") {
 		t.Fatalf("unexpected ACS list response: %d %s", recListACS.Code, recListACS.Body.String())
 	}
 

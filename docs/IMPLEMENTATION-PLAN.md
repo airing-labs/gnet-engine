@@ -17,6 +17,38 @@ V0.2, V0.3, dan V0.4 boleh di-merge terpisah, tetapi dirilis bersama.
 
 Sesudah V5: tiket dan work order, aset jaringan, agen untuk router di balik NAT, voucher, RADIUS. Bila tenant pertama memiliki router di balik NAT, agen dikerjakan sebelum V3.
 
+## Pecahan paket V1 sampai V5
+
+Usulan pembagian supaya satu PR tetap kecil. SPEC tiap paket boleh mengubahnya.
+
+| Paket | Isi | Bukti selesai |
+|---|---|---|
+| V1.1 | Tabel lokasi dan layanan, pindahkan data pelanggan lama | Jumlah pelanggan, paket, dan akun PPPoE sama sebelum dan sesudah |
+| V1.2 | API dan layar `/customers` | Satu pelanggan dengan dua lokasi berjalan |
+| V1.3 | Impor CSV dengan uji coba | Uji coba tidak mengubah database |
+| V2.1 | Zona waktu tenant dan nomor invoice berurut | Dua penerbitan bersamaan tidak menghasilkan nomor ganda |
+| V2.2 | Periode dan prorata | Tabel contoh 28 sampai 31 hari lulus |
+| V2.3 | Pratinjau dan penerbitan | K1 dan K3, termasuk proses yang dimatikan di tengah |
+| V2.4 | Pengingat | Tiap tahap sekali, invoice lunas dilewati |
+| V3.1 | Calon isolir dan pengecualian | Daftar cocok dengan perhitungan manual |
+| V3.2 | Mode bayangan satu siklus | Tidak ada salah sasaran |
+| V3.3 | Isolir nyata, batas aman, dan saklar mati | Berhenti saat melewati batas |
+| V3.4 | Pemulihan setelah bayar | K4 dan K5 |
+| V4.1 | Ekspor XML Coretax | Berkas uji diterima Coretax |
+| V4.2 | Impor mutasi bank | Berkas yang sama tidak tercatat dua kali |
+| V5.1 | Masuk dengan kode sekali pakai | S9 |
+| V5.2 | Tagihan, bayar, dan unduh | Uji di HP oleh pelanggan terisolir |
+
+## Risiko utama
+
+| Risiko | Akibat | Pencegahan |
+|---|---|---|
+| Data pelanggan lama tidak rapi | Salah tagih saat V2 | Uji coba impor, pratinjau, dan dua siklus perbandingan manual |
+| Aturan isolir salah | Pelanggan yang sudah bayar terputus | Mode bayangan, batas aman, saklar mati |
+| Gateway atau WhatsApp berubah | Pembayaran atau pesan berhenti | Satu antarmuka per penyedia dan tes di sandbox |
+| Format Coretax berubah | Ekspor ditolak | Cocokkan dengan dokumen resmi saat V4 dimulai |
+| Satu server mati | Operasional berhenti sementara | Backup yang pernah dipulihkan, dan jaringan tetap jalan tanpa Valreta |
+
 ## Paket pertama: V0.1 (selesai)
 
 Sudah di `main`, beserta V0.2. Status paket lain ada di [BLACKBOARD](../BLACKBOARD.md).
@@ -40,13 +72,20 @@ Tes wajib: start dua kali, start di database lama, migrasi gagal di tengah, chec
 
 Langkahnya ada di [DEPLOYMENT](DEPLOYMENT.md#rollback). Penerbitan dan isolir otomatis punya saklar mati per tenant.
 
+## Keputusan yang sudah diambil
+
+| Kode | Keputusan | Tanggal |
+|---|---|---|
+| B1 | Tagihan dan isolir (V1 sampai V3) dikerjakan sebelum tiket | 1 Januari 2027 |
+
 ## Keputusan terbuka untuk pemilik proyek
 
 | Kode | Pertanyaan | Usulan |
 |---|---|---|
-| B1 | Apakah tagihan dikerjakan sebelum tiket? Roadmap lama menaruh tiket lebih dulu | Ya, V1 sampai V3 lebih dulu |
 | B2 | Berapa hari masa tenggang bawaan | 3 hari, sama dengan nilai bawaan di skema sekarang |
 | B3 | Bila beberapa tagihan menunggak, apakah membayar satu langsung membuka layanan | Tidak, hanya bila sisanya tidak memenuhi syarat isolir |
 | B4 | Batas aman isolir sekali jalan | 5% pelanggan aktif, minimal 10 |
+| B5 | Pelanggan berhenti di tengah periode, apakah sisa harinya dikembalikan | Tidak otomatis. Admin bisa memberi credit note |
+| B6 | Kapan isolir otomatis dijalankan | Hari kerja pada jam kantor tenant, supaya ada yang membantu pelanggan |
 
-B1 perlu dijawab sebelum V1. Sisanya sebelum V3. V0 tidak menunggu keputusan ini.
+B5 perlu dijawab sebelum V2. Sisanya sebelum V3. V0 dan V1 tidak menunggu keputusan ini.

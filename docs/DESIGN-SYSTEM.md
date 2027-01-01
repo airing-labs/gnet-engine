@@ -119,6 +119,8 @@ Setiap fitur baru dibuat sebagai route sendiri, lalu bagian lama dipindah bertah
 
 ### Teks dan format
 
+Nada bicara dan contohnya ada di [PHILOSOPHY](PHILOSOPHY.md#cara-valreta-berbicara).
+
 - Rupiah ditulis `Rp1.250.000`, tanggal `29 Des 2026`. Waktu memakai zona waktu tenant.
 - Tombol menyebut akibatnya: **Terbitkan 312 tagihan**, bukan **Proses**.
 - Aksi yang mengenai banyak pelanggan menampilkan jumlah dan contoh daftarnya sebelum dikonfirmasi.

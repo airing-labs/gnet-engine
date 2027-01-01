@@ -4,6 +4,7 @@ Susunannya mengikuti panduan *10 Markdown Files Every AI Developer Should Know*.
 
 | Urutan | Dokumen | Menjawab |
 |---|---|---|
+| 0 | [PHILOSOPHY](PHILOSOPHY.md) | Arti nama, prinsip, dan cara memilih (pelengkap) |
 | 1 | [PRODUCT-REQUIREMENTS](PRODUCT-REQUIREMENTS.md) | Untuk siapa, apa yang dibuat, dan kapan dianggap selesai |
 | 2 | [APP-FLOW](APP-FLOW.md) | Langkah pengguna dan keadaan khusus (pelengkap) |
 | 3 | [DESIGN-SYSTEM](DESIGN-SYSTEM.md) | Warna, komponen, halaman, dan teks layar |

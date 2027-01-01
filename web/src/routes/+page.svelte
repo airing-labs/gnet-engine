@@ -526,7 +526,7 @@
 					</ul>
 					{@render rotateForm('acs/endpoints')}
 					<form class="stack" onsubmit={createACS}>
-						<input bind:value={acsForm.name} placeholder="Nama ACS (ACS-JKT5)" required />
+						<input bind:value={acsForm.name} placeholder="Nama ACS (ACS-CONTOH-01)" required />
 						<input bind:value={acsForm.base_url} placeholder="http://192.0.2.10:7557" required />
 						{#if !acsForm.no_auth}
 							<input type="password" bind:value={acsForm.secret} placeholder="Kredensial ACS user:password (sekali tulis)" autocomplete="new-password" required />
@@ -559,7 +559,7 @@
 						</div>
 					{/if}
 					<form class="stack inline-form" onsubmit={createOLT}>
-						<input bind:value={oltForm.name} placeholder="Nama OLT (OLT-Papringan)" required />
+						<input bind:value={oltForm.name} placeholder="Nama OLT (OLT-CONTOH-01)" required />
 						<select bind:value={oltForm.vendor}>
 							<option value="ZTE_C320">ZTE_C320</option>
 							<option value="CDATA">CDATA</option>
@@ -650,7 +650,7 @@
 					</ul>
 					{@render rotateForm('routers')}
 					<form class="stack" onsubmit={createRouter}>
-						<input bind:value={routerForm.name} placeholder="Nama Router (CCR-Core)" required />
+						<input bind:value={routerForm.name} placeholder="Nama Router (ROUTER-CONTOH-01)" required />
 						<input bind:value={routerForm.host} placeholder="Host / IP" required />
 						<input type="number" bind:value={routerForm.api_port} placeholder="Port REST (8728/443)" required />
 						<input bind:value={routerForm.username} placeholder="Username API" required />

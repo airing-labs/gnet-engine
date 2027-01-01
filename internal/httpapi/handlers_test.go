@@ -143,7 +143,7 @@ func TestAT07_MultiTenantIsolation(t *testing.T) {
 	_ = json.Unmarshal(recPlan.Body.Bytes(), &planRes)
 
 	recRtr := doAuthed(tokA, http.MethodPost, "/api/v1/routers", map[string]any{
-		"name": "CCR-Core", "host": "192.0.2.10", "username": "valreta", "secret": "router-pass-1",
+		"name": "ROUTER-CONTOH-01", "host": "192.0.2.10", "username": "valreta", "secret": "router-pass-1",
 	})
 	if recRtr.Code != http.StatusCreated {
 		t.Fatalf("create router: %d %s", recRtr.Code, recRtr.Body.String())
