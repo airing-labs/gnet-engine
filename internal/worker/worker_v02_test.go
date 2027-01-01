@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/airing-labs/valreta/internal/db"
+	"github.com/airing-labs/valreta/internal/egress"
 	"github.com/airing-labs/valreta/internal/secret"
 )
 
@@ -45,6 +47,7 @@ func newWorkerFixture(t *testing.T) *workerFixture {
 	buf := &bytes.Buffer{}
 	runner := NewRunnerWithKeyring(store, prov, &fakeNotifier{},
 		slog.New(slog.NewJSONHandler(buf, nil)), kr)
+	runner.Egress = egress.Config{LocalAddrs: []netip.Addr{}, TestAllow: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}}
 	return &workerFixture{store: store, keyring: kr, prov: prov, runner: runner, logBuf: buf,
 		now: time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)}
 }

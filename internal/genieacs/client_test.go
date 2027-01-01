@@ -1,8 +1,11 @@
 package genieacs
 
 import (
+	"net/netip"
+
 	"context"
 	"errors"
+	"github.com/airing-labs/valreta/internal/egress"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -44,6 +47,7 @@ func TestAT09_ClientProjectionSingleflightAndBreaker(t *testing.T) {
 	defer srv.Close()
 
 	client := NewClient()
+	client.Egress = testEgress()
 	client.CacheTTL = 5 * time.Second
 	ep := Endpoint{ID: "acs_1", BaseURL: srv.URL}
 
@@ -90,10 +94,10 @@ func TestAT09_ClientProjectionSingleflightAndBreaker(t *testing.T) {
 	defer slowSrv.Close()
 
 	slowClient := &Client{
-		HTTPClient: &http.Client{Timeout: 40 * time.Millisecond},
-		Breaker:    circuit.NewBreaker(3, 5*time.Second),
-		CacheTTL:   0,
-		cache:      make(map[string]cacheEntry),
+		Timeout: 40 * time.Millisecond, Egress: testEgress(),
+		Breaker:  circuit.NewBreaker(3, 5*time.Second),
+		CacheTTL: 0,
+		cache:    make(map[string]cacheEntry),
 	}
 	slowEP := Endpoint{ID: "acs_slow", BaseURL: slowSrv.URL}
 	for i := 0; i < 3; i++ {
@@ -106,4 +110,8 @@ func TestAT09_ClientProjectionSingleflightAndBreaker(t *testing.T) {
 	if !errors.Is(err, ErrCircuitOpen) || time.Since(start) > 30*time.Millisecond {
 		t.Fatalf("expected fast ErrCircuitOpen, got err=%v elapsed=%v", err, time.Since(start))
 	}
+}
+
+func testEgress() *egress.Config {
+	return &egress.Config{LocalAddrs: []netip.Addr{}, TestAllow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
 }

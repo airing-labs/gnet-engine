@@ -1,8 +1,11 @@
 package mikrotik
 
 import (
+	"net/netip"
+
 	"context"
 	"errors"
+	"github.com/airing-labs/valreta/internal/egress"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -63,9 +66,9 @@ func TestAT06_MikrotikCircuitBreaker(t *testing.T) {
 	okHost, okPort := parseTestServerHostPort(t, healthySrv.URL)
 
 	client := &Client{
-		Scheme:     "http",
-		HTTPClient: &http.Client{Timeout: 80 * time.Millisecond},
-		Breaker:    NewCircuitBreaker(3, 120*time.Millisecond),
+		Scheme:  "http",
+		Timeout: 80 * time.Millisecond, Egress: testEgress(),
+		Breaker: NewCircuitBreaker(3, 120*time.Millisecond),
 	}
 
 	slowTarget := RouterTarget{ID: "rtr_slow", Host: slowHost, APIPort: slowPort, Username: "u", Password: "p"}
@@ -107,4 +110,8 @@ func TestAT06_MikrotikCircuitBreaker(t *testing.T) {
 	if slowCalls.Load() <= callsBefore {
 		t.Fatalf("expected half-open probe after cooldown")
 	}
+}
+
+func testEgress() *egress.Config {
+	return &egress.Config{LocalAddrs: []netip.Addr{}, TestAllow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8")}}
 }

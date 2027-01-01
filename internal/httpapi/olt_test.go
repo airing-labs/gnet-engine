@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -67,7 +68,7 @@ func TestAT10_OLTTriageAndCorrelatedOpticalAPI(t *testing.T) {
 		},
 	}
 
-	cfg := config.Config{Addr: ":0", DBPath: dbPath, JWTSecret: "test-secret-key-32-bytes-minimum", Env: "test", SecretKeys: testSecretKeys(t)}
+	cfg := config.Config{Addr: ":0", DBPath: dbPath, JWTSecret: "test-secret-key-32-bytes-minimum", Env: "test", SecretKeys: testSecretKeys(t), EgressTestAllow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("192.0.2.0/24")}, EgressLocalAddrs: []netip.Addr{}}
 	h := httpapi.NewRouterWithDeps(store, cfg, slog.New(slog.NewJSONHandler(io.Discard, nil)), nil, fakeOLT)
 
 	seedTenantOperator(t, store, "t_example", "example-isp", "admin@example.net", "SecretPass123!")

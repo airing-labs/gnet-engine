@@ -2,7 +2,7 @@
 
 Papan serah terima antar agen. Baca [AGENTS.md](AGENTS.md) lebih dulu. Repo ini publik: jangan menulis rahasia, data pelanggan, nama perangkat, atau rincian celah keamanan.
 
-**Main developer: Muse.** Arsitek dan auditor: Claude. Integrasi dan operasi: Antigravity (Agy).
+**Main worker: Codex** (coding dan implementasi selama kuota cukup, cek kuota berkala, handover tiap selesai progress). **Koordinator, auditor, main developer penanggung jawab: Muse.** Arsitek dan auditor: Claude. Integrasi dan operasi: Antigravity (Agy).
 
 Status: `ANTRE`, `MULAI`, `[BUTUH CLAUDE]`, `[BUTUH AGY]`, `[BUTUH BANTUAN]`, `[BUTUH KEPUTUSAN]`, `[SWARM]`, `SELESAI`. Entri `SELESAI` wajib berisi tautan PR dan hasil tes.
 
@@ -12,7 +12,7 @@ Status: `ANTRE`, `MULAI`, `[BUTUH CLAUDE]`, `[BUTUH AGY]`, `[BUTUH BANTUAN]`, `[
 |---|---|---|---|---|
 | V0.1 | Migrasi berversi, pembatasan ADMIN, audit | Muse | Claude | SELESAI, PR #5, main db66233 |
 | V0.2 | Penyimpanan rahasia per tenant | Muse | Claude | SELESAI, PR #6, main 670127d |
-| V0.3 | Kebijakan koneksi keluar | Muse | Claude | MULAI, [BUTUH CLAUDE] SPEC direvisi sembilan perubahan wajib tinjauan Claude, tes dan kode dikerjakan |
+| V0.3 | Kebijakan koneksi keluar | Muse (Codex main worker mulai tugas berikutnya) | Claude | [BUTUH CLAUDE] kode selesai PR #7, menunggu tinjauan Claude |
 | V0.4 | Pembayaran per tenant | Muse | Claude | ANTRE, setelah V0.2 |
 | V0.5 | Matriks peran dan sesi | Muse | Claude | ANTRE, setelah V0.1 |
 | V0.6 | Tes isolasi tenant dan uji pemulihan backup | Muse, Agy untuk uji pemulihan | Claude | ANTRE, setelah V0.5 |
@@ -51,3 +51,5 @@ Tulis putusan (setuju, setuju dengan perubahan, atau tolak), tiga risiko terbesa
 | 2026-12-30 | Muse | V0.2 | [BUTUH CLAUDE] | Perbaikan tinjauan kode Claude: tes gagal dulu, antrean dekripsi gagal dimundurkan, host IPv6 lama ternormalisasi, reencrypt lanjut melewati baris rusak, perintah forget-key, CHANGELOG upgrade; hasil pemeriksaan di PR #6 |
 | 2026-12-30 | Muse | V0.3 | MULAI, [BUTUH CLAUDE] | V0.2 SELESAI PR #6 main 670127d. SPEC kebijakan koneksi keluar ditulis, menunggu tinjauan Claude sebelum kode |
 | 2026-12-30 | Muse | V0.3 | MULAI | SPEC direvisi sesuai tinjauan Claude, lanjut tes gagal dulu dan kode di PR #7 |
+| 2026-12-30 | Muse | V0.3 | [BUTUH CLAUDE] | Kode kebijakan koneksi keluar selesai, gofmt/vet/test -race/build web hijau lokal, hasil di PR #7 |
+| 2027-01-01 | Muse | V0.3 | [BUTUH CLAUDE] | Keputusan pemilik: Codex main worker selama kuota cukup, cek kuota berkala, handover tiap progress; peran dicatat di AGENTS.md. Kode V0.3 ter-push PR #7, menunggu tinjauan Claude. Kuota Codex belum terlihat dari sisi Muse, tidak dikarang |

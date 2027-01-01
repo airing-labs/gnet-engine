@@ -53,13 +53,18 @@ func main() {
 	workerCtx, workerCancel := context.WithCancel(context.Background())
 	defer workerCancel()
 	if !cfg.DisableWorkers {
+		egressCfg := cfg.EgressConfig()
+		mikrotikClient := mikrotik.NewClient(cfg.MikrotikScheme)
+		mikrotikClient.Egress = &egressCfg
 		runner := worker.NewRunnerWithKeyring(
 			store,
-			mikrotik.NewClient(cfg.MikrotikScheme),
+			mikrotikClient,
 			notify.NewFonnteClient(cfg.WABaseURL, cfg.WAToken),
 			logger,
 			cfg.Keyring,
 		)
+		runner.Egress = egressCfg
+		runner.MikrotikScheme = cfg.MikrotikScheme
 		go runner.Start(workerCtx)
 	}
 
@@ -103,12 +108,25 @@ func loadAndOpen(logger *slog.Logger, validateKeys bool) (config.Config, *db.Sto
 	if err != nil {
 		return config.Config{}, nil, fmt.Errorf("config load failed: %w", err)
 	}
+	if cfg.AllowPlainHTTPMikrotik {
+		logger.Warn("VALRETA_ALLOW_PLAIN_HTTP_MIKROTIK=1: MikroTik HTTP polos hanya ke alamat berizin VALRETA_EGRESS_ALLOW per tenant")
+	}
+	for tenantID, prefixes := range cfg.EgressAllowParsed {
+		logger.Info("egress allow loaded", "tenant_id", tenantID, "entries", len(prefixes))
+	}
 	if cfg.EphemeralSecrets {
 		logger.Warn("ephemeral server secrets generated for development: a restart generates a new keyring and the server will refuse to start while stored device secrets use the old key; set VALRETA_JWT_SECRET and VALRETA_SECRET_KEYS to persist them")
 	}
 	store, err := db.Open(cfg.DBPath)
 	if err != nil {
 		return config.Config{}, nil, fmt.Errorf("db open failed: %w", err)
+	}
+	for tenantID := range cfg.EgressAllowParsed {
+		var one int
+		if err := store.Reader.QueryRowContext(context.Background(),
+			"SELECT 1 FROM tenants WHERE id = ?", tenantID).Scan(&one); err != nil {
+			logger.Warn("VALRETA_EGRESS_ALLOW tenant_id tidak ada di basis data; periksa salah ketik", "tenant_id", tenantID)
+		}
 	}
 	if validateKeys {
 		if err := secret.ValidateStoredKeys(context.Background(), store.Reader, cfg.Keyring); err != nil {

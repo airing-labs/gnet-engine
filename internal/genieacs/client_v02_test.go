@@ -16,6 +16,7 @@ func TestV02ErrorBodyNotIncluded(t *testing.T) {
 	}))
 	defer srv.Close()
 	client := NewClient()
+	client.Egress = testEgress()
 	client.CacheTTL = 0
 	ep := Endpoint{ID: "acs1", BaseURL: srv.URL, Secret: "acsuser:acspass"}
 	if _, err := client.GetCPEByPPPoE(context.Background(), ep, "budi@example.net"); err == nil ||

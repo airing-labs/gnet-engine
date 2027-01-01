@@ -17,7 +17,7 @@ func TestV02ErrorBodyNotIncluded(t *testing.T) {
 	}))
 	defer srv.Close()
 	host, port := parseTestServerHostPort(t, srv.URL)
-	client := &Client{Scheme: "http", HTTPClient: &http.Client{Timeout: 2 * time.Second}, Breaker: NewCircuitBreaker(3, time.Second)}
+	client := &Client{Scheme: "http", Timeout: 2 * time.Second, Egress: testEgress(), Breaker: NewCircuitBreaker(3, time.Second)}
 	err := client.Isolate(context.Background(),
 		RouterTarget{ID: "r1", Host: host, APIPort: port, Username: "u", Password: "router-pass-1"},
 		"budi@example.net", "ISOLIR")

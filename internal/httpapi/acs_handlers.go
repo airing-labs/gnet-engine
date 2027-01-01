@@ -22,6 +22,7 @@ type acsEndpointDTO struct {
 	IsActive        bool   `json:"is_active"`
 	SecretStatus    string `json:"secret_status"`
 	SecretRotatedAt string `json:"secret_rotated_at"`
+	EgressStatus    string `json:"egress_status"`
 	CreatedAt       string `json:"created_at"`
 }
 
@@ -66,6 +67,11 @@ func (s *Server) handleListACSEndpoints(w http.ResponseWriter, r *http.Request) 
 		out[i].BaseURL = secret.MaskBaseURL(out[i].BaseURL)
 		out[i].SecretStatus, out[i].SecretRotatedAt = s.secretStatusFor(
 			r.Context(), claims.TenantID, secret.PurposeACS, out[i].ID, bound, boundErr, out[i].AuthRequired)
+		if host, opt, ok := acsEgressOptions(out[i].BaseURL); ok {
+			out[i].EgressStatus = s.egressPolicy(claims.TenantID).ListStatus(host, opt, false)
+		} else {
+			out[i].EgressStatus = "alamat_ditolak"
+		}
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
@@ -170,11 +176,20 @@ func (s *Server) resolveACSEndpoint(ctx context.Context, tenantID string) (genie
 		return genieacs.Endpoint{}, err
 	}
 	bound, boundErr := acsBoundAddress(ep.BaseURL)
+	ep.TenantID = tenantID
+	if host, opt, ok := acsEgressOptions(bound); ok && boundErr == nil {
+		tgt, egressErr := s.resolveEgress(ctx, tenantID, host, opt)
+		if egressErr != nil {
+			return genieacs.Endpoint{}, egressErr
+		}
+		ep.Egress = tgt
+	}
 	if errors.Is(boundErr, errNeedsSecretHTTP) {
 		// Legacy userinfo in the stored URL: never connect with it.
 		return genieacs.Endpoint{}, errNeedsSecretHTTP
 	}
 	if authRequired == 0 {
+		ep.BaseURL = bound
 		ep.Secret = ""
 		return ep, nil
 	}
@@ -204,6 +219,9 @@ func (s *Server) resolveCustomerAndACS(ctx context.Context, tenantID, custID str
 	ep, err = s.resolveACSEndpoint(ctx, tenantID)
 	if err == sql.ErrNoRows {
 		return "", genieacs.Endpoint{}, http.StatusUnprocessableEntity, "no active GenieACS endpoint configured"
+	}
+	if errors.Is(err, errAlamatDitolak) {
+		return "", genieacs.Endpoint{}, http.StatusUnprocessableEntity, alamatDitolakMsg
 	}
 	if errors.Is(err, errNeedsSecretHTTP) {
 		return "", genieacs.Endpoint{}, http.StatusUnprocessableEntity, "needs_secret: kredensial ACS belum diisi atau alamat berubah; ADMIN harus mengisi ulang kredensial"
