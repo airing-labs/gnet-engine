@@ -37,9 +37,9 @@
 
 	type Plan = { id: string; name: string; dpp_amount: number; mikrotik_profile: string; isolir_profile: string };
 	type SecretStatus = 'terisi' | 'perlu_diisi' | 'tidak_perlu';
-	type Router = { id: string; name: string; host: string; api_port: number; username: string; is_active: boolean; secret_status: SecretStatus; secret_rotated_at: string };
-	type ACSEndpoint = { id: string; name: string; base_url: string; auth_required: boolean; is_active: boolean; secret_status: SecretStatus; secret_rotated_at: string };
-	type OLTDevice = { id: string; name: string; vendor: string; host: string; port: number; username: string; secret_status: SecretStatus; secret_rotated_at: string };
+	type Router = { id: string; name: string; host: string; api_port: number; username: string; is_active: boolean; secret_status: SecretStatus; secret_rotated_at: string; egress_status?: string };
+	type ACSEndpoint = { id: string; name: string; base_url: string; auth_required: boolean; is_active: boolean; secret_status: SecretStatus; secret_rotated_at: string; egress_status?: string };
+	type OLTDevice = { id: string; name: string; vendor: string; host: string; port: number; username: string; secret_status: SecretStatus; secret_rotated_at: string; egress_status?: string };
 	type KMLRoute = { id: string; name: string; wavelength_nm: number; distance_km: number; total_loss_db: number; created_at: string };
 
 	let token = $state('');
@@ -368,8 +368,9 @@
 	}
 </script>
 
-{#snippet secretLine(status: SecretStatus, rotatedAt: string)}
+{#snippet secretLine(status: SecretStatus, rotatedAt: string, egressStatus?: string)}
 	<span class="badge {status === 'terisi' ? 'active' : status === 'perlu_diisi' ? 'unpaid' : ''}">{secretLabel(status)}</span>
+	{#if egressStatus === 'alamat_ditolak'}<span class="badge unpaid">Alamat ditolak kebijakan koneksi keluar</span>{/if}
 	{#if rotatedAt}<span class="muted">diganti {fmtRotated(rotatedAt)}</span>{/if}
 {/snippet}
 
@@ -519,7 +520,7 @@
 						{#each acsEndpoints as ep}
 							<li>
 								<strong>{ep.name}</strong> — <code>{ep.base_url}</code>
-								{@render secretLine(ep.secret_status, ep.secret_rotated_at)}
+								{@render secretLine(ep.secret_status, ep.secret_rotated_at, ep.egress_status)}
 								<button class="btn sm ghost" onclick={() => (rotateTarget = { kind: 'acs/endpoints', id: ep.id, name: ep.name })}>Ganti kredensial</button>
 							</li>
 						{/each}
@@ -542,7 +543,7 @@
 						{#each olts as o}
 							<li>
 								<strong>{o.name}</strong> ({o.vendor}) — {o.host}:{o.port}
-								{@render secretLine(o.secret_status, o.secret_rotated_at)}
+								{@render secretLine(o.secret_status, o.secret_rotated_at, o.egress_status)}
 								<button class="btn sm ghost" onclick={() => runOLTTriage(o.id)}>Triage</button>
 								<button class="btn sm ghost" onclick={() => (rotateTarget = { kind: 'olts', id: o.id, name: o.name })}>Ganti kredensial</button>
 							</li>
@@ -643,7 +644,7 @@
 						{#each routers as r}
 							<li>
 								<strong>{r.name}</strong> — {r.host}:{r.api_port} ({r.username})
-								{@render secretLine(r.secret_status, r.secret_rotated_at)}
+								{@render secretLine(r.secret_status, r.secret_rotated_at, r.egress_status)}
 								<button class="btn sm ghost" onclick={() => (rotateTarget = { kind: 'routers', id: r.id, name: r.name })}>Ganti kredensial</button>
 							</li>
 						{/each}

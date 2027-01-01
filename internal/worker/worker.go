@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/airing-labs/valreta/internal/db"
+	"github.com/airing-labs/valreta/internal/egress"
 	"github.com/airing-labs/valreta/internal/mikrotik"
 	"github.com/airing-labs/valreta/internal/notify"
 	"github.com/airing-labs/valreta/internal/secret"
@@ -17,13 +18,15 @@ import (
 // keyring holds every provisioning job instead of sending an empty or
 // environment-resolved password.
 type Runner struct {
-	Store       *db.Store
-	Provisioner mikrotik.Provisioner
-	Notifier    notify.Sender
-	Logger      *slog.Logger
-	Interval    time.Duration
-	MaxAttempts int
-	Keyring     *secret.Keyring
+	Store          *db.Store
+	Provisioner    mikrotik.Provisioner
+	Notifier       notify.Sender
+	Logger         *slog.Logger
+	Interval       time.Duration
+	MaxAttempts    int
+	Keyring        *secret.Keyring
+	Egress         egress.Config
+	MikrotikScheme string
 }
 
 // NewRunnerWithKeyring creates an outbox worker Runner with safe defaults.
@@ -170,6 +173,23 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 			r.deferJob(ctx, j.ID, now)
 			continue
 		}
+		// Egress first: a denied address never decrypts the secret.
+		scheme := r.MikrotikScheme
+		if scheme == "" {
+			scheme = "https"
+		}
+		egressTarget, egressErr := r.Egress.Policy(j.TenantID).Resolve(ctx, hostNorm,
+			egress.Options{Plain: scheme == "http", PlainKind: "mikrotik"})
+		if egressErr != nil {
+			if errors.Is(egressErr, egress.ErrDenied) {
+				r.logger().Warn("egress.alamat_ditolak", "job_id", j.ID, "tenant_id", j.TenantID, "router_id", j.RouterID, "host", hostNorm)
+				r.deferJobReason(ctx, j.ID, now, "alamat_ditolak")
+			} else {
+				r.failJob(ctx, j, now, egressErr, "")
+			}
+			processed++
+			continue
+		}
 		password, _, err := secret.Resolve(ctx, r.Store.Reader, r.Keyring, j.TenantID, secret.PurposeRouter, j.RouterID, bound)
 		if err != nil {
 			if errors.Is(err, secret.ErrDecryptFailed) || errors.Is(err, secret.ErrKeyMissing) {
@@ -182,6 +202,8 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 		}
 		target := mikrotik.RouterTarget{
 			ID:       j.RouterID,
+			TenantID: j.TenantID,
+			Egress:   egressTarget,
 			Host:     hostNorm,
 			APIPort:  j.APIPort,
 			Username: j.Username,
@@ -199,18 +221,10 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 			_, _ = r.Store.ExecWrite(ctx, `
 				UPDATE provisioning_jobs SET status = 'DONE', last_error = '', updated_at = ? WHERE id = ?
 			`, now.Format(time.RFC3339), j.ID)
+		} else if errors.Is(execErr, egress.ErrDenied) {
+			r.deferJobReason(ctx, j.ID, now, "alamat_ditolak")
 		} else {
-			nextAttempt := j.Attempts + 1
-			status := "PENDING"
-			if nextAttempt >= r.maxAttempts() {
-				status = "FAILED"
-			}
-			backoff := time.Duration(1<<min(nextAttempt, 5)) * 10 * time.Second
-			_, _ = r.Store.ExecWrite(ctx, `
-				UPDATE provisioning_jobs
-				SET status = ?, attempts = ?, last_error = ?, next_run_at = ?, updated_at = ?
-				WHERE id = ?
-			`, status, nextAttempt, sanitizeErr(execErr, password), now.Add(backoff).Format(time.RFC3339), now.Format(time.RFC3339), j.ID)
+			r.failJob(ctx, j, now, execErr, password)
 		}
 		processed++
 	}
@@ -220,6 +234,27 @@ func (r *Runner) ProcessProvisioningOnce(ctx context.Context) int {
 // deferJob pushes a held job 5 minutes out without consuming attempts,
 // so a batch of undecryptable secrets cannot fill the fetch quota and
 // starve other tenants' jobs.
+func (r *Runner) failJob(ctx context.Context, j provJobRow, now time.Time, execErr error, password string) {
+	nextAttempt := j.Attempts + 1
+	status := "PENDING"
+	if nextAttempt >= r.maxAttempts() {
+		status = "FAILED"
+	}
+	backoff := time.Duration(1<<min(nextAttempt, 5)) * 10 * time.Second
+	_, _ = r.Store.ExecWrite(ctx, `
+		UPDATE provisioning_jobs
+		SET status = ?, attempts = ?, last_error = ?, next_run_at = ?, updated_at = ?
+		WHERE id = ?
+	`, status, nextAttempt, sanitizeErr(execErr, password), now.Add(backoff).Format(time.RFC3339), now.Format(time.RFC3339), j.ID)
+}
+
+func (r *Runner) deferJobReason(ctx context.Context, jobID string, now time.Time, reason string) {
+	_, _ = r.Store.ExecWrite(ctx, `
+		UPDATE provisioning_jobs SET next_run_at = ?, last_error = ?, updated_at = ?
+		WHERE id = ? AND status = 'PENDING'
+	`, now.Add(5*time.Minute).Format(time.RFC3339), reason, now.Format(time.RFC3339), jobID)
+}
+
 func (r *Runner) deferJob(ctx context.Context, jobID string, now time.Time) {
 	_, _ = r.Store.ExecWrite(ctx, `
 		UPDATE provisioning_jobs SET next_run_at = ?, updated_at = ?

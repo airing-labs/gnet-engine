@@ -8,11 +8,13 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"net/netip"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/airing-labs/valreta/internal/db"
+	"github.com/airing-labs/valreta/internal/egress"
 	"github.com/airing-labs/valreta/internal/mikrotik"
 	"github.com/airing-labs/valreta/internal/secret"
 )
@@ -74,6 +76,7 @@ func TestWorkerOutboxSuccessAndRetryFailure(t *testing.T) {
 	prov := &fakeProvisioner{}
 	notif := &fakeNotifier{}
 	runner := NewRunnerWithKeyring(store, prov, notif, slog.New(slog.NewJSONHandler(io.Discard, nil)), keyring)
+	runner.Egress = egress.Config{LocalAddrs: []netip.Addr{}, TestAllow: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}}
 	runner.MaxAttempts = 1
 
 	if n := runner.ProcessProvisioningOnce(ctx); n != 1 {

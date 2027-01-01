@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"path/filepath"
 	"strings"
@@ -51,7 +52,7 @@ func v02Server(t *testing.T, genie genieacs.Bridge, reader olt.ReadOnlyReader) (
 	}
 	t.Cleanup(func() { _ = store.Close() })
 	cfg := config.Config{Addr: ":0", DBPath: dbPath, JWTSecret: "test-secret-key-32-bytes-minimum",
-		Env: "test", SecretKeys: testSecretKeys(t)}
+		Env: "test", SecretKeys: testSecretKeys(t), EgressTestAllow: []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("192.0.2.0/24")}, EgressLocalAddrs: []netip.Addr{}}
 	buf := &bytes.Buffer{}
 	logger := slog.New(slog.NewJSONHandler(buf, nil))
 	return store, httpapi.NewRouterWithDeps(store, cfg, logger, genie, reader), cfg, buf

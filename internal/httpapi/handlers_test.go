@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"testing"
 	"time"
@@ -45,6 +46,8 @@ func newTestServer(t *testing.T) (*db.Store, http.Handler, config.Config) {
 		XenditCallbackToken: "xnd_test_callback_token",
 		Env:                 "test",
 		SecretKeys:          testSecretKeys(t),
+		EgressTestAllow:     []netip.Prefix{netip.MustParsePrefix("127.0.0.0/8"), netip.MustParsePrefix("192.0.2.0/24")},
+		EgressLocalAddrs:    []netip.Addr{},
 	}
 	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
 	return store, httpapi.NewRouter(store, cfg, logger), cfg

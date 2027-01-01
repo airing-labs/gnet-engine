@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/airing-labs/valreta/internal/circuit"
+	"github.com/airing-labs/valreta/internal/egress"
 	"github.com/airing-labs/valreta/internal/secret"
 )
 
@@ -23,6 +24,8 @@ var ErrCircuitOpen = errors.New("mikrotik circuit breaker open")
 // RouterTarget identifies a MikroTik router endpoint and credentials.
 type RouterTarget struct {
 	ID       string
+	TenantID string
+	Egress   *egress.Target
 	Host     string
 	APIPort  int
 	Username string
@@ -45,9 +48,12 @@ func NewCircuitBreaker(threshold int, cooldown time.Duration) *CircuitBreaker {
 
 // Client calls MikroTik RouterOS v7 REST API with strict timeouts and per-router circuit breaking.
 type Client struct {
-	Scheme     string
-	HTTPClient *http.Client
-	Breaker    *CircuitBreaker
+	Scheme  string
+	Timeout time.Duration
+	Breaker *CircuitBreaker
+	// Egress resolves the target when RouterTarget.Egress is nil.
+	// Without either, operations fail closed with alamat_ditolak.
+	Egress *egress.Config
 }
 
 // NewClient builds a MikroTik REST client with a 5-second timeout and circuit breaker.
@@ -55,13 +61,7 @@ func NewClient(scheme string) *Client {
 	if scheme == "" {
 		scheme = "https"
 	}
-	return &Client{
-		Scheme: scheme,
-		HTTPClient: &http.Client{
-			Timeout: 5 * time.Second,
-		},
-		Breaker: NewCircuitBreaker(3, 30*time.Second),
-	}
+	return &Client{Scheme: scheme, Breaker: NewCircuitBreaker(3, 30*time.Second)}
 }
 
 // Isolate moves a customer's PPPoE secret to isolirProfile and kicks any active session.
@@ -84,7 +84,9 @@ func (c *Client) applyProfileAndKick(ctx context.Context, target RouterTarget, p
 
 	err := c.execute(ctx, target, pppoeUser, profile, ensureEnabled)
 	if err != nil {
-		c.Breaker.RecordFailure(target.ID)
+		if !errors.Is(err, egress.ErrDenied) {
+			c.Breaker.RecordFailure(target.ID)
+		}
 		return err
 	}
 	c.Breaker.RecordSuccess(target.ID)
@@ -96,6 +98,24 @@ type rosRecord struct {
 }
 
 func (c *Client) execute(ctx context.Context, target RouterTarget, pppoeUser, profile string, ensureEnabled bool) error {
+	tgt := target.Egress
+	if tgt == nil {
+		if c.Egress == nil {
+			return egress.ErrDenied
+		}
+		resolved, err := c.Egress.Policy(target.TenantID).Resolve(ctx, target.Host,
+			egress.Options{Plain: c.Scheme == "http", PlainKind: "mikrotik"})
+		if err != nil {
+			return err
+		}
+		tgt = resolved
+	}
+	defer tgt.Close()
+	timeout := c.Timeout
+	if timeout <= 0 {
+		timeout = 5 * time.Second
+	}
+	httpClient := tgt.HTTPClient(timeout)
 	host := target.Host
 	if target.APIPort > 0 {
 		host = net.JoinHostPort(host, fmt.Sprint(target.APIPort))
@@ -106,7 +126,7 @@ func (c *Client) execute(ctx context.Context, target RouterTarget, pppoeUser, pr
 
 	var secrets []rosRecord
 	secretQuery := fmt.Sprintf("%s/ppp/secret?name=%s", base, url.QueryEscape(pppoeUser))
-	if err := c.doJSON(ctx, http.MethodGet, secretQuery, target, nil, &secrets); err != nil {
+	if err := c.doJSON(ctx, httpClient, http.MethodGet, secretQuery, target, nil, &secrets); err != nil {
 		return err
 	}
 	if len(secrets) == 0 || secrets[0].ID == "" {
@@ -118,13 +138,13 @@ func (c *Client) execute(ctx context.Context, target RouterTarget, pppoeUser, pr
 		patchBody["disabled"] = "false"
 	}
 	patchURL := fmt.Sprintf("%s/ppp/secret/%s", base, url.PathEscape(secrets[0].ID))
-	if err := c.doJSON(ctx, http.MethodPatch, patchURL, target, patchBody, nil); err != nil {
+	if err := c.doJSON(ctx, httpClient, http.MethodPatch, patchURL, target, patchBody, nil); err != nil {
 		return err
 	}
 
 	var actives []rosRecord
 	activeQuery := fmt.Sprintf("%s/ppp/active?name=%s", base, url.QueryEscape(pppoeUser))
-	if err := c.doJSON(ctx, http.MethodGet, activeQuery, target, nil, &actives); err != nil {
+	if err := c.doJSON(ctx, httpClient, http.MethodGet, activeQuery, target, nil, &actives); err != nil {
 		return err
 	}
 	for _, act := range actives {
@@ -132,14 +152,14 @@ func (c *Client) execute(ctx context.Context, target RouterTarget, pppoeUser, pr
 			continue
 		}
 		delURL := fmt.Sprintf("%s/ppp/active/%s", base, url.PathEscape(act.ID))
-		if err := c.doJSON(ctx, http.MethodDelete, delURL, target, nil, nil); err != nil {
+		if err := c.doJSON(ctx, httpClient, http.MethodDelete, delURL, target, nil, nil); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (c *Client) doJSON(ctx context.Context, method, rawURL string, target RouterTarget, reqBody any, dst any) error {
+func (c *Client) doJSON(ctx context.Context, httpClient *http.Client, method, rawURL string, target RouterTarget, reqBody any, dst any) error {
 	var bodyReader io.Reader
 	if reqBody != nil {
 		b, err := json.Marshal(reqBody)
@@ -158,9 +178,9 @@ func (c *Client) doJSON(ctx context.Context, method, rawURL string, target Route
 		req.Header.Set("Content-Type", "application/json")
 	}
 
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
-		return errors.New(secret.Redact(err.Error(), target.Password))
+		return egress.Sanitize(err)
 	}
 	defer resp.Body.Close()
 

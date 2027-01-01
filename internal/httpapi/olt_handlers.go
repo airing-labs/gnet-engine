@@ -11,6 +11,7 @@ import (
 	"github.com/airing-labs/fiberdoctor/pkg/driver"
 	"github.com/airing-labs/valreta/internal/audit"
 	"github.com/airing-labs/valreta/internal/auth"
+	"github.com/airing-labs/valreta/internal/egress"
 	"github.com/airing-labs/valreta/internal/genieacs"
 	"github.com/airing-labs/valreta/internal/olt"
 	"github.com/airing-labs/valreta/internal/secret"
@@ -26,6 +27,7 @@ type oltDeviceDTO struct {
 	IsActive        bool   `json:"is_active"`
 	SecretStatus    string `json:"secret_status"`
 	SecretRotatedAt string `json:"secret_rotated_at"`
+	EgressStatus    string `json:"egress_status"`
 	CreatedAt       string `json:"created_at"`
 }
 
@@ -68,6 +70,8 @@ func (s *Server) handleListOLTs(w http.ResponseWriter, r *http.Request) {
 		bound, _, boundErr := secret.NormalizeHostPort(out[i].Host, out[i].Port)
 		out[i].SecretStatus, out[i].SecretRotatedAt = s.secretStatusFor(
 			r.Context(), claims.TenantID, secret.PurposeOLT, out[i].ID, bound, boundErr, true)
+		out[i].EgressStatus = s.egressPolicy(claims.TenantID).ListStatus(out[i].Host,
+			egress.Options{Plain: true, PlainKind: "telnet"}, false)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }
@@ -176,6 +180,15 @@ func (s *Server) handleOLTTriage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	target.Host = hostNorm
+	target.TenantID = claims.TenantID
+	tgt, egressErr := s.resolveEgress(r.Context(), claims.TenantID, hostNorm, egress.Options{Plain: true, PlainKind: "telnet"})
+	if egressErr != nil {
+		if !writeEgressError(w, egressErr) {
+			writeError(w, http.StatusBadGateway, "dns_gagal")
+		}
+		return
+	}
+	target.Egress = tgt
 	password, _, err := s.resolveSecret(r.Context(), claims.TenantID, secret.PurposeOLT, target.ID, bound)
 	if errors.Is(err, errNeedsSecretHTTP) {
 		writeError(w, http.StatusUnprocessableEntity, "needs_secret: kredensial OLT belum diisi atau alamat berubah; ADMIN harus mengisi ulang kredensial")
@@ -246,6 +259,8 @@ func (s *Server) handleCustomerOptical(w http.ResponseWriter, r *http.Request) {
 	var cpeBucket string
 	ep, acsErr := s.resolveACSEndpoint(r.Context(), claims.TenantID)
 	switch {
+	case errors.Is(acsErr, errAlamatDitolak):
+		cpeState.Status = "alamat_ditolak"
 	case errors.Is(acsErr, errNeedsSecretHTTP):
 		cpeState.Status = "needs_secret"
 	case acsErr == nil:
@@ -295,6 +310,17 @@ func (s *Server) handleCustomerOptical(w http.ResponseWriter, r *http.Request) {
 					continue
 				}
 				t.Host = hostNorm
+				t.TenantID = claims.TenantID
+				tgt, egressErr := s.resolveEgress(r.Context(), claims.TenantID, hostNorm, egress.Options{Plain: true, PlainKind: "telnet"})
+				if egressErr != nil {
+					if errors.Is(egressErr, errAlamatDitolak) {
+						oltState.Status = "alamat_ditolak"
+					} else {
+						anyErr = true
+					}
+					continue
+				}
+				t.Egress = tgt
 				password, _, secErr := s.resolveSecret(r.Context(), claims.TenantID, secret.PurposeOLT, t.ID, bound)
 				if secErr != nil {
 					needsSecret = true

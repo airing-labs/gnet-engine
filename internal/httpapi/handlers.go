@@ -40,11 +40,16 @@ func NewRouter(store *db.Store, cfg config.Config, logger *slog.Logger) http.Han
 
 // NewRouterWithDeps allows injecting GenieACS and OLT read-only bridges (used by tests).
 func NewRouterWithDeps(store *db.Store, cfg config.Config, logger *slog.Logger, genieBridge genieacs.Bridge, oltReader olt.ReadOnlyReader) http.Handler {
+	egressCfg := cfg.EgressConfig()
 	if genieBridge == nil {
-		genieBridge = genieacs.NewClient()
+		client := genieacs.NewClient()
+		client.Egress = &egressCfg
+		genieBridge = client
 	}
 	if oltReader == nil {
-		oltReader = olt.NewFiberDoctorReader()
+		reader := olt.NewFiberDoctorReader()
+		reader.Egress = &egressCfg
+		oltReader = reader
 	}
 	// Config.Load normally supplies the parsed keyring. Callers that only
 	// filled the raw SecretKeys value (tests) get it parsed here; a parse
@@ -275,6 +280,7 @@ type routerDTO struct {
 	IsActive        bool   `json:"is_active"`
 	SecretStatus    string `json:"secret_status"`
 	SecretRotatedAt string `json:"secret_rotated_at"`
+	EgressStatus    string `json:"egress_status"`
 	CreatedAt       string `json:"created_at"`
 }
 
@@ -314,6 +320,8 @@ func (s *Server) handleListRouters(w http.ResponseWriter, r *http.Request) {
 		bound, _, boundErr := secret.NormalizeHostPort(out[i].Host, out[i].APIPort)
 		out[i].SecretStatus, out[i].SecretRotatedAt = s.secretStatusFor(
 			r.Context(), claims.TenantID, secret.PurposeRouter, out[i].ID, bound, boundErr, true)
+		out[i].EgressStatus = s.egressPolicy(claims.TenantID).ListStatus(out[i].Host,
+			egressOptionsMikrotik(s.cfg.MikrotikScheme), s.routerHeldDenied(r.Context(), claims.TenantID, out[i].ID))
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"items": out})
 }

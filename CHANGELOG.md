@@ -5,6 +5,7 @@ All notable changes to this project will be documented in this file.
 ## [Unreleased]
 
 ### Upgrade notes
+- V0.3 outbound device policy: private device addresses are denied by default; set `VALRETA_EGRESS_ALLOW` per tenant before upgrading. Plain HTTP MikroTik in production needs `VALRETA_ALLOW_PLAIN_HTTP_MIKROTIK=1` AND an allow entry covering the router address; GenieACS HTTP and OLT telnet in production need an allow entry covering the device address. Loopback is never allowed: for a device on the same host, use its interface address with an exact `/32` (or `/128`) allow entry. Denied devices show `egress_status: alamat_ditolak` and their jobs are held without consuming attempts.
 - Back up the database before upgrading. V0.1 adds versioned migrations (`schema_migrations`) and an append-only `audit_logs` table; there is no automatic downgrade.
 - V0.2 device secrets: `VALRETA_SECRET_KEYS` is required in production (comma-separated base64 32-byte keys, active key first). Back the keyring up separately from the database; losing it means stored device credentials cannot be recovered and must be forgotten with `valreta secret forget-key <key_id>` and refilled.
 - `VALRETA_JWT_SECRET` must be at least 32 characters and integration tokens at least 16; empty, short, or example values are refused at startup.

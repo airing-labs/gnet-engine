@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/airing-labs/valreta/internal/circuit"
+	"github.com/airing-labs/valreta/internal/egress"
 	"github.com/airing-labs/valreta/internal/secret"
 	"golang.org/x/sync/singleflight"
 )
@@ -30,9 +31,11 @@ const nbiProjection = "_id,_lastInform,_deviceId,VirtualParameters,InternetGatew
 
 // Endpoint identifies a tenant's external GenieACS NBI server.
 type Endpoint struct {
-	ID      string
-	BaseURL string
-	Secret  string
+	ID       string
+	TenantID string
+	BaseURL  string
+	Secret   string
+	Egress   *egress.Target
 }
 
 // CPEStatus represents read-only TR-069/TR-181 telemetry returned to operators.
@@ -64,9 +67,11 @@ type cacheEntry struct {
 
 // Client queries GenieACS NBI (:7557) with circuit breaking, singleflight dedup, and 30s TTL cache.
 type Client struct {
-	HTTPClient *http.Client
-	Breaker    *circuit.Breaker
-	CacheTTL   time.Duration
+	Breaker  *circuit.Breaker
+	Timeout  time.Duration
+	CacheTTL time.Duration
+	// Egress resolves the target when Endpoint.Egress is nil.
+	Egress *egress.Config
 
 	sfGroup singleflight.Group
 	cacheMu sync.RWMutex
@@ -76,10 +81,9 @@ type Client struct {
 // NewClient constructs a GenieACS NBI client with safe production defaults.
 func NewClient() *Client {
 	return &Client{
-		HTTPClient: &http.Client{Timeout: 5 * time.Second},
-		Breaker:    circuit.NewBreaker(3, 30*time.Second),
-		CacheTTL:   30 * time.Second,
-		cache:      make(map[string]cacheEntry),
+		Breaker:  circuit.NewBreaker(3, 30*time.Second),
+		CacheTTL: 30 * time.Second,
+		cache:    make(map[string]cacheEntry),
 	}
 }
 
@@ -106,7 +110,9 @@ func (c *Client) GetCPEByPPPoE(ctx context.Context, ep Endpoint, pppoeUser strin
 
 		st, fetchErr := c.fetchDevice(reqCtx, ep, pppoeUser)
 		if fetchErr != nil {
-			if !errors.Is(fetchErr, ErrCPENotFound) {
+			if errors.Is(fetchErr, egress.ErrDenied) {
+				// Policy denial is not a device failure.
+			} else if !errors.Is(fetchErr, ErrCPENotFound) {
 				c.Breaker.RecordFailure(ep.ID)
 			} else {
 				c.Breaker.RecordSuccess(ep.ID)
@@ -133,6 +139,11 @@ func (c *Client) RebootCPE(ctx context.Context, ep Endpoint, deviceID string) er
 		return fmt.Errorf("%w: endpoint %s", ErrCircuitOpen, ep.ID)
 	}
 
+	httpClient, tgt, err := c.httpClientFor(ctx, ep)
+	if err != nil {
+		return err
+	}
+	defer tgt.Close()
 	base := strings.TrimRight(ep.BaseURL, "/")
 	targetURL := fmt.Sprintf("%s/devices/%s/tasks?connection_request", base, url.PathEscape(deviceID))
 	body, _ := json.Marshal(map[string]string{"name": "reboot"})
@@ -144,10 +155,10 @@ func (c *Client) RebootCPE(ctx context.Context, ep Endpoint, deviceID string) er
 	applyAuth(req, ep.Secret)
 	req.Header.Set("Content-Type", "application/json")
 
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
 		c.Breaker.RecordFailure(ep.ID)
-		return redactErr(err, ep.Secret)
+		return egress.Sanitize(err)
 	}
 	defer resp.Body.Close()
 
@@ -175,6 +186,11 @@ func (c *Client) fetchDevice(ctx context.Context, ep Endpoint, pppoeUser string)
 	}
 	queryJSON, _ := json.Marshal(queryObj)
 
+	httpClient, tgt, err := c.httpClientFor(ctx, ep)
+	if err != nil {
+		return CPEStatus{}, err
+	}
+	defer tgt.Close()
 	base := strings.TrimRight(ep.BaseURL, "/")
 	params := url.Values{}
 	params.Set("query", string(queryJSON))
@@ -187,9 +203,9 @@ func (c *Client) fetchDevice(ctx context.Context, ep Endpoint, pppoeUser string)
 	}
 	applyAuth(req, ep.Secret)
 
-	resp, err := c.HTTPClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
-		return CPEStatus{}, redactErr(err, ep.Secret)
+		return CPEStatus{}, egress.Sanitize(err)
 	}
 	defer resp.Body.Close()
 
@@ -240,10 +256,32 @@ func applyAuth(req *http.Request, secret string) {
 }
 
 func (c *Client) httpTimeout() time.Duration {
-	if c.HTTPClient != nil && c.HTTPClient.Timeout > 0 {
-		return c.HTTPClient.Timeout
+	if c.Timeout > 0 {
+		return c.Timeout
 	}
 	return 5 * time.Second
+}
+
+// httpClientFor returns the per-operation client for ep, resolving
+// through egress when the caller did not. Fail closed without either.
+func (c *Client) httpClientFor(ctx context.Context, ep Endpoint) (*http.Client, *egress.Target, error) {
+	tgt := ep.Egress
+	if tgt == nil {
+		if c.Egress == nil {
+			return nil, nil, egress.ErrDenied
+		}
+		u, err := url.Parse(ep.BaseURL)
+		if err != nil || u.Hostname() == "" {
+			return nil, nil, egress.ErrDenied
+		}
+		resolved, err := c.Egress.Policy(ep.TenantID).Resolve(ctx, u.Hostname(),
+			egress.Options{Plain: u.Scheme == "http", PlainKind: "acs"})
+		if err != nil {
+			return nil, nil, err
+		}
+		tgt = resolved
+	}
+	return tgt.HTTPClient(c.httpTimeout()), tgt, nil
 }
 
 func (c *Client) getCached(key string) (CPEStatus, bool) {

@@ -11,6 +11,7 @@ import (
 	_ "github.com/airing-labs/fiberdoctor/pkg/driver/cdata"
 	_ "github.com/airing-labs/fiberdoctor/pkg/driver/zte"
 	"github.com/airing-labs/valreta/internal/circuit"
+	"github.com/airing-labs/valreta/internal/egress"
 )
 
 // ErrCircuitOpen is returned immediately when an OLT endpoint's breaker is open.
@@ -19,6 +20,8 @@ var ErrCircuitOpen = errors.New("olt circuit breaker open")
 // Target defines connection info for a registered OLT device.
 type Target struct {
 	ID       string
+	TenantID string
+	Egress   *egress.Target
 	Name     string
 	Vendor   string // ZTE_C320 | CDATA
 	Host     string
@@ -37,6 +40,7 @@ type ReadOnlyReader interface {
 type FiberDoctorReader struct {
 	Breaker        *circuit.Breaker
 	TimeoutSeconds int
+	Egress         *egress.Config
 }
 
 // NewFiberDoctorReader creates a read-only OLT reader with safe defaults.
@@ -67,11 +71,24 @@ func (r *FiberDoctorReader) CaptureSummaryAndONUs(ctx context.Context, target Ta
 		port = 23
 	}
 
+	tgt := target.Egress
+	if tgt == nil {
+		if r.Egress == nil {
+			return nil, nil, egress.ErrDenied
+		}
+		resolved, err := r.Egress.Policy(target.TenantID).Resolve(ctx, target.Host,
+			egress.Options{Plain: true, PlainKind: "telnet"})
+		if err != nil {
+			return nil, nil, err
+		}
+		tgt = resolved
+	}
+	defer tgt.Close()
 	cfg := driver.OLTConfig{
 		ID:             target.ID,
 		Name:           target.Name,
 		Vendor:         vendorKey,
-		Host:           target.Host,
+		Host:           tgt.IPs[0].String(),
 		TelnetPort:     port,
 		TelnetUser:     target.Username,
 		TelnetPass:     target.Password,
@@ -89,9 +106,12 @@ func (r *FiberDoctorReader) CaptureSummaryAndONUs(ctx context.Context, target Ta
 
 	summary, sumErr := drv.GetSummary(reqCtx)
 	onus, listErr := drv.ListONUs(reqCtx)
+	if summary != nil {
+		summary.IP = target.Host
+	}
 	if listErr != nil {
 		r.Breaker.RecordFailure(target.ID)
-		return nil, nil, redactSecretErr(listErr, target.Password)
+		return nil, nil, egress.Sanitize(redactSecretErr(listErr, target.Password))
 	}
 	if sumErr != nil && summary == nil {
 		// Summary failure is non-fatal if ListONUs succeeded, still record success.

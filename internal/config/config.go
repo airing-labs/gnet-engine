@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 
+	"github.com/airing-labs/valreta/internal/egress"
 	"github.com/airing-labs/valreta/internal/secret"
 )
 
@@ -32,6 +34,30 @@ type Config struct {
 	DisableWorkers      bool
 	MikrotikScheme      string
 	Env                 string
+	// EgressAllow is the raw VALRETA_EGRESS_ALLOW value (operator-only,
+	// per tenant); EgressAllowParsed is its parsed form.
+	EgressAllow            string
+	EgressAllowParsed      map[string][]netip.Prefix
+	AllowPlainHTTPMikrotik bool
+	// Test-only egress injection, never read from the environment.
+	EgressTestAllow  []netip.Prefix
+	EgressResolver   egress.Resolver
+	EgressDial       egress.DialFunc
+	EgressLocalAddrs []netip.Addr
+}
+
+// EgressConfig builds the shared egress configuration.
+func (c Config) EgressConfig() egress.Config {
+	allow := c.EgressAllowParsed
+	if allow == nil && c.EgressAllow != "" {
+		allow, _ = egress.ParseAllow(c.EgressAllow)
+	}
+	return egress.Config{
+		Allow: allow, Production: c.Env == "production",
+		AllowPlainMikrotik: c.AllowPlainHTTPMikrotik,
+		Resolver:           c.EgressResolver, Dial: c.EgressDial,
+		LocalAddrs: c.EgressLocalAddrs, TestAllow: c.EgressTestAllow,
+	}
 }
 
 // Load reads configuration from environment variables. Server secrets are
@@ -54,18 +80,28 @@ func Load() (Config, error) {
 	}
 
 	cfg := Config{
-		Addr:                envOr("VALRETA_ADDR", ":8088"),
-		DBPath:              envOr("VALRETA_DB_PATH", "./valreta.db"),
-		JWTSecret:           os.Getenv("VALRETA_JWT_SECRET"),
-		SecretKeys:          os.Getenv("VALRETA_SECRET_KEYS"),
-		XenditCallbackToken: os.Getenv("VALRETA_XENDIT_CALLBACK_TOKEN"),
-		WAToken:             os.Getenv("VALRETA_WA_API_TOKEN"),
-		WABaseURL:           envOr("VALRETA_WA_API_URL", "https://api.fonnte.com"),
-		DisableWorkers:      os.Getenv("VALRETA_DISABLE_WORKERS") == "1",
-		MikrotikScheme:      envOr("VALRETA_MIKROTIK_SCHEME", "https"),
-		Env:                 envOr("VALRETA_ENV", "development"),
+		Addr:                   envOr("VALRETA_ADDR", ":8088"),
+		DBPath:                 envOr("VALRETA_DB_PATH", "./valreta.db"),
+		JWTSecret:              os.Getenv("VALRETA_JWT_SECRET"),
+		SecretKeys:             os.Getenv("VALRETA_SECRET_KEYS"),
+		XenditCallbackToken:    os.Getenv("VALRETA_XENDIT_CALLBACK_TOKEN"),
+		WAToken:                os.Getenv("VALRETA_WA_API_TOKEN"),
+		WABaseURL:              envOr("VALRETA_WA_API_URL", "https://api.fonnte.com"),
+		DisableWorkers:         os.Getenv("VALRETA_DISABLE_WORKERS") == "1",
+		MikrotikScheme:         envOr("VALRETA_MIKROTIK_SCHEME", "https"),
+		EgressAllow:            os.Getenv("VALRETA_EGRESS_ALLOW"),
+		AllowPlainHTTPMikrotik: os.Getenv("VALRETA_ALLOW_PLAIN_HTTP_MIKROTIK") == "1",
+		Env:                    envOr("VALRETA_ENV", "development"),
 	}
 	production := cfg.Env == "production"
+	allow, err := egress.ParseAllow(cfg.EgressAllow)
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.EgressAllowParsed = allow
+	if production && cfg.MikrotikScheme == "http" && !cfg.AllowPlainHTTPMikrotik {
+		return Config{}, errors.New("VALRETA_MIKROTIK_SCHEME=http in production requires VALRETA_ALLOW_PLAIN_HTTP_MIKROTIK=1 and a VALRETA_EGRESS_ALLOW entry covering the router address")
+	}
 
 	if cfg.JWTSecret == "" {
 		if production {
