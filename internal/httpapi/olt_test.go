@@ -57,10 +57,10 @@ func TestAT10_OLTTriageAndCorrelatedOpticalAPI(t *testing.T) {
 
 	rxCrit := -27.8
 	fakeOLT := &fakeOLTReader{
-		summary: &driver.OLTSummary{ID: "olt_1", Name: "OLT-PAP", IP: "192.0.2.10", TotalONUs: 2},
+		summary: &driver.OLTSummary{ID: "olt_1", Name: "OLT-CONTOH-01", IP: "192.0.2.10", TotalONUs: 2},
 		onus: []driver.ONURecord{
 			{
-				OLT: "OLT-PAP", ONUID: "1/2/1:1",
+				OLT: "OLT-CONTOH-01", ONUID: "1/2/1:1",
 				PON:   driver.PONLocation{Slot: 1, Subslot: 2, Port: 1, Index: 1},
 				PPPoE: "siti@example.net", SN: "ZTEGSYNTH001", Status: "Online", RxOLT: &rxCrit,
 			},
@@ -85,7 +85,7 @@ func TestAT10_OLTTriageAndCorrelatedOpticalAPI(t *testing.T) {
 
 	// Register OLT device for Tenant A; verify the secret is NOT leaked.
 	oltBody, _ := json.Marshal(map[string]any{
-		"name": "OLT-Papringan", "vendor": "ZTE_C320", "host": "192.0.2.10",
+		"name": "OLT-CONTOH-01", "vendor": "ZTE_C320", "host": "192.0.2.10",
 		"port": 23, "username": "noc", "secret": "olt-pass-1",
 	})
 	reqOLT := httptest.NewRequest(http.MethodPost, "/api/v1/olts", bytes.NewReader(oltBody))

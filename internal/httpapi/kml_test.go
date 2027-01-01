@@ -39,7 +39,7 @@ func TestAT11_KMLUploadLimitsAndLinkBudgetAPI(t *testing.T) {
 
 	validKML := []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <kml><Document><name>Ring-Backbone</name><Placemark><LineString>
-<coordinates>110.3695,-7.7956,0 110.3785,-7.7956,0</coordinates>
+<coordinates>100.3695,-7.7956,0 100.3785,-7.7956,0</coordinates>
 </LineString></Placemark></Document></kml>`)
 
 	body, ctype := buildKMLMultipart(t, "backbone.kml", validKML, map[string]string{

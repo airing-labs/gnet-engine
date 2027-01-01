@@ -2,7 +2,7 @@
 
 Valreta adalah sistem operasional untuk ISP kecil dan menengah: pelanggan, tagihan, isolir, dan diagnosis jaringan dalam satu binary yang bisa dipasang sendiri.
 
-Langkah pengguna ada di [APP-FLOW](APP-FLOW.md). Urutan kerja dan keputusan terbuka ada di [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md).
+Alasan dan prinsipnya ada di [PHILOSOPHY](PHILOSOPHY.md). Langkah pengguna ada di [APP-FLOW](APP-FLOW.md). Urutan kerja dan keputusan terbuka ada di [IMPLEMENTATION-PLAN](IMPLEMENTATION-PLAN.md).
 
 ## 01 Ringkasan
 
@@ -148,3 +148,21 @@ Rumus uang dan isolir ada di [ARCHITECTURE](ARCHITECTURE.md#aturan-hitung-dan-is
 - Penulisan konfigurasi ke OLT
 - Penampungan dana. Setiap tenant memakai akun payment gateway sendiri
 - RADIUS buatan sendiri, sampai ada keputusan khusus
+
+## Istilah
+
+| Istilah | Arti |
+|---|---|
+| Tenant | Satu ISP yang memakai Valreta. Datanya terpisah dari ISP lain |
+| Operator | Staf tenant, berperan `ADMIN` atau `OPERATOR` |
+| Pelanggan | Orang atau usaha yang berlangganan internet |
+| Layanan | Satu sambungan di satu lokasi, dengan satu paket (mulai V1) |
+| DPP | Harga sebelum PPN |
+| Isolir | Layanan dijeda dengan profil PPPoE khusus, bukan dihapus |
+| Masa tenggang | Jarak antara jatuh tempo dan boleh diisolir |
+| Credit note | Catatan pengurang tagihan yang sudah terbit |
+| Pratinjau | Hasil hitung sebelum tagihan diterbitkan |
+| Mode bayangan | Sistem menampilkan calon isolir tanpa mengisolir |
+| Batas aman | Jumlah isolir terbanyak sekali jalan tanpa persetujuan |
+| Antrean | Pekerjaan untuk router atau WhatsApp yang dicoba sampai berhasil atau batasnya habis |
+| CPE, ONU, OLT | Perangkat di rumah pelanggan, penerima optiknya, dan perangkat pusatnya |
