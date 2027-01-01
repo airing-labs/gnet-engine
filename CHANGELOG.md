@@ -21,7 +21,7 @@ All notable changes to this project will be documented in this file.
 - README no longer claims role guards on every endpoint.
 
 ### Added
-- Product documents 01-07, agent roles, and handover board.
+- Product and engineering documents in `docs/`, agent roles, and handover board.
 
 ## [0.1.0] - 2026-12-16
 

@@ -1,4 +1,6 @@
-# 02 App Flow
+# APP-FLOW
+
+Langkah pengguna untuk fitur di [PRODUCT-REQUIREMENTS](PRODUCT-REQUIREMENTS.md). Alur A, B, C, E, dan F masih rencana. Alur D sudah ada sebagian: pembayaran Xendit, buka isolir, dan kuitansi.
 
 ## A. Tagihan bulanan
 
