@@ -52,3 +52,27 @@ gofmt -l .                                   # harus kosong
 go vet ./...
 CGO_ENABLED=1 go test -race -count=1 ./...
 ```
+
+## Aturan kode
+
+- Ubah sesedikit mungkin. Cari fungsi yang sudah ada sebelum membuat yang baru.
+- Validasi semua masukan di server, dan kembalikan galat lewat `writeError`.
+- Uang memakai `int64` rupiah. Rumusnya hanya di `internal/billing`.
+- Penulisan database lewat `WithWriteTx`, dan audit ditulis dalam transaksi yang sama.
+- Rute baru masuk `routeTable` beserta perannya.
+- Warna dan komponen layar mengikuti DESIGN-SYSTEM.
+
+## Dokumen yang dibaca
+
+Indeksnya ada di [docs/README.md](docs/README.md). Baca yang sesuai dengan tugas, dan perbarui dalam PR yang sama.
+
+| Tugas menyentuh | Baca |
+|---|---|
+| Fitur atau perilaku | [PRODUCT-REQUIREMENTS](docs/PRODUCT-REQUIREMENTS.md), [APP-FLOW](docs/APP-FLOW.md) |
+| Layar | [DESIGN-SYSTEM](docs/DESIGN-SYSTEM.md) |
+| Modul, uang, antrean | [ARCHITECTURE](docs/ARCHITECTURE.md) |
+| Tabel atau migrasi | [DATABASE-SCHEMA](docs/DATABASE-SCHEMA.md) |
+| Endpoint | [API-DOCUMENTATION](docs/API-DOCUMENTATION.md), [SECURITY](docs/SECURITY.md) |
+| Tes | [TESTING](docs/TESTING.md) |
+| Rilis | [DEPLOYMENT](docs/DEPLOYMENT.md) |
+| Urutan kerja | [IMPLEMENTATION-PLAN](docs/IMPLEMENTATION-PLAN.md) |

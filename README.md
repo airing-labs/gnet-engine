@@ -5,7 +5,7 @@
 
 **Valreta** is a vendor-neutral, clean-room ISP and FTTH operations core built as a **single Go binary** with an **embedded SvelteKit SPA** and **SQLite WAL** persistence. It unifies multi-tenant subscriber billing, automated RouterOS provisioning, read-only OLT/TR-069 optical diagnostics, and outside-plant fiber route analysis without external runtime dependencies such as Node.js SSR or Redis.
 
-> **Status: pre-production.** Valreta (from Finnish *valo*, light, and Latin *rete*, net) was named `gnet-engine` until December 2026. Run it for a single trusted operator only; shared multi-tenant hosting waits for milestone V0 in the [implementation plan](docs/07_IMPLEMENTATION_PLAN.md).
+> **Status: pre-production.** Valreta (from Finnish *valo*, light, and Latin *rete*, net) was named `gnet-engine` until December 2026. Run it for a single trusted operator only; shared multi-tenant hosting waits for milestone V0 in the [implementation plan](docs/IMPLEMENTATION-PLAN.md).
 
 ## Core Capabilities
 
@@ -18,7 +18,7 @@
   - **GenieACS NBI Bridge**: Singleflight request coalescing, TTL caching, and circuit breaker for CPE optical power, SSID, and online status.
   - **FiberDoctor OLT Diagnostics**: Strictly read-only OLT health capture and PON blast-radius triage (`GPON_DROPCORE_FAULT`, `GPON_ODC_DEGRADATION`, `FIBER_CUT_ABSOLUTE`) via [`airing-labs/fiberdoctor`](https://github.com/airing-labs/fiberdoctor), plus correlated CPE + OLT optical diagnosis.
 - **Per-Tenant Device Secrets (V0.2)**: Router, OLT, and GenieACS credentials are entered write-only by each tenant's ADMIN (UI/API), stored AES-256-GCM-encrypted in the database, and bound to one tenant, device, purpose, and device address. Values are never returned by the API, logged, or audited; changing a device address marks its credential `perlu_diisi` until re-entered. See [SPEC V0.2](docs/specs/V0.2_RAHASIA.md).
-- **OSP Fiber Route & Link Budget**: Streaming KML/KMZ parser (`<= 5 MB` limit) and optical link-budget calculator for 1310nm / 1490nm / 1550nm wavelengths.
+- **OSP Fiber Route & Link Budget**: Streaming KML/KMZ parser (`<= 5 MB` limit) and optical link-budget calculator for 1310 nm and 1550 nm wavelengths.
 
 ## Architecture Overview
 
@@ -81,7 +81,7 @@ Valreta integrates with the broader open-source **AiRing Labs** FTTH/ISP tooling
 
 ## Documentation & Policies
 
-- [Product documents 01-07](docs/README.md) (Indonesian)
+- [Product and engineering documents](docs/README.md) (Indonesian)
 - [Agent roles](AGENTS.md) and [handover board](BLACKBOARD.md) (Indonesian)
 - [Contributing Guide](CONTRIBUTING.md)
 - [Security Policy](SECURITY.md)
